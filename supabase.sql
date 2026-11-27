@@ -34,3 +34,63 @@ create index if not exists quotations_date_idx on public.quotations (date);
 -- No policies are added, so the public anon key gets nothing.
 alter table public.visits enable row level security;
 alter table public.quotations enable row level security;
+
+-- ===== Dealers module (safe to run again) =====
+create table if not exists public.dealers (
+  id          text primary key,
+  name        text not null,
+  type        text not null default '',
+  contact     text not null default '',
+  phone       text not null default '',
+  city        text not null default '',
+  address     text not null default '',
+  owners      text not null default '',     -- sales people looking after the dealer
+  stage       text not null default 'Lead',
+  priority    text not null default 'Normal',
+  next_follow date,                         -- next planned follow-up
+  notes       text not null default '',
+  created     bigint not null default 0,
+  updated     bigint not null default 0
+);
+
+create table if not exists public.dealer_activity (   -- follow-up log
+  id          text primary key,
+  dealer_id   text not null references public.dealers(id) on delete cascade,
+  date        date not null,
+  kind        text not null default 'Call',
+  by_person   text not null default '',
+  note        text not null default '',
+  next_follow date,
+  created     bigint not null default 0
+);
+create index if not exists dealer_activity_dealer_idx on public.dealer_activity (dealer_id, date);
+
+create table if not exists public.sample_dispatches (  -- samples sent to dealers
+  id          text primary key,
+  dealer_id   text not null references public.dealers(id) on delete cascade,
+  date        date,                          -- sent / delivered date (may be unknown for old records)
+  kind        text not null default 'Partial',   -- Full set, Partial, Update (new samples)
+  status      text not null default 'To be sent',-- To be sent, Sent, Delivered, Returned
+  qty         integer not null default 0,
+  codes       text not null default '',      -- comma separated sample codes
+  method      text not null default '',
+  by_person   text not null default '',
+  return_due  date,
+  notes       text not null default '',
+  created     bigint not null default 0
+);
+create index if not exists sample_dispatches_dealer_idx on public.sample_dispatches (dealer_id);
+
+create table if not exists public.sample_catalog (     -- sample codes you offer
+  id          text primary key,              -- the sample code, for example 2118
+  name        text not null default '',
+  batch       text not null default '',
+  added       date,                          -- empty = part of the original set
+  status      text not null default 'Active',-- Active or Discontinued
+  created     bigint not null default 0
+);
+
+alter table public.dealers enable row level security;
+alter table public.dealer_activity enable row level security;
+alter table public.sample_dispatches enable row level security;
+alter table public.sample_catalog enable row level security;

@@ -32,6 +32,15 @@ where email = 'manager@example.com';
 ```
 To make them an editor again, run the same with `'{"role":"editor"}'`. The person must sign out and in again.
 
+## Dealers module
+
+Dealers → four tabs: **Dealers** (list, search, filters, dealer card with history), **Follow-ups** (Overdue / Today / This week / Later / No date), **Samples** (to-be-sent queue, in transit, deliveries, dealers needing updates) and **Catalog** (sample codes).
+
+- **Already running the app?** Re-run `supabase.sql` in the Supabase SQL Editor once (it only adds the 4 new tables). No new environment variables.
+- First open of Dealers shows **Load existing dealers**, which imports your July sheet (50 dealers, follow-up dates, sample quantities, the 7 new codes). It is safe to click twice.
+- Keeping samples updated: add every sample code under Catalog. Original set = tick "Original set". For each new launch add the codes with today's date; every dealer who got a full set earlier then appears under Samples → needs updating, and one click creates the dispatch.
+- Logging a follow-up clears the due date unless you set a new one; dealer follow-ups and dispatches also appear on the Dashboard and in the daily report text.
+
 ## Where things are
 - `public/index.html`, `style.css`, `app.js`, `charts.js`, `quote.js` - the app (login, dashboard, report, visits, quotation maker).
 - `public/logo.png` - the Nord Home logo, used on the login screen, sidebar, quotation and Excel export.

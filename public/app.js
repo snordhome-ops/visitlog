@@ -5,7 +5,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var STATUSES = NHS.names;
   var ARCH = ['', 'Yes', 'No', 'Designer', 'Carpenter'];
-  var state = NH.state = { visits: [], quotes: [], loaded: false, view: 'dashboard', range: 30, period: 'day', date: today(), filter: { q: '', sp: '', status: '', month: '' }, editing: null, confirmDel: null };
+  var state = NH.state = { visits: [], quotes: [], dealers: [], activity: [], dispatches: [], catalog: [], dealersErr: false, loaded: false, view: 'dashboard', range: 30, period: 'day', date: today(), filter: { q: '', sp: '', status: '', month: '' }, editing: null, confirmDel: null };
 
   /* ---------- helpers ---------- */
   function pad(n) { return String(n).padStart(2, '0'); }
@@ -35,11 +35,12 @@
     dashboard: '<path d="M4 13h6V4H4zM14 20h6V11h-6zM4 20h6v-3H4zM14 8h6V4h-6z"/>',
     report: '<path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 12h6M10 16h6"/>',
     visits: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3.3 2.5-5.5 5.5-5.5s5.5 2.2 5.5 5.5M16 5.5a3 3 0 0 1 0 5.8M17.5 14.8c2 .6 3 2.3 3 5.2"/>',
+    dealers: '<path d="M3 20V9l9-5 9 5v11M9 20v-6h6v6"/>',
     quotes: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'
   };
   function icon(n) { return '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[n] + '</svg>'; }
-  var VIEWS = [['dashboard', 'Dashboard'], ['report', 'Daily report'], ['visits', 'Visits'], ['quotes', 'Quotations']];
-  Object.assign(NH, { esc: esc, fmt: fmt, today: today, addDays: addDays, toast: toast, parse: parse, ymd: ymd });
+  var VIEWS = [['dashboard', 'Dashboard'], ['report', 'Daily report'], ['visits', 'Visits'], ['dealers', 'Dealers'], ['quotes', 'Quotations']];
+  Object.assign(NH, { esc: esc, fmt: fmt, today: today, addDays: addDays, toast: toast, parse: parse, ymd: ymd, dShort: dShort, dDay: dDay, diffDays: diffDays, spKey: spKey });
   NH.canEdit = function () { return !SESS || SESS.role !== 'viewer'; };
 
 
@@ -136,19 +137,24 @@
   NH.go = function (v) { if (location.hash === '#' + v) route(); else location.hash = '#' + v; };
 
   function render() {
-    if (!state.loaded) { ['dashboard', 'report', 'visits'].forEach(function (v) { $('v-' + v).innerHTML = '<div class="empty">Loading…</div>'; }); return; }
+    if (!state.loaded) { ['dashboard', 'report', 'visits', 'dealers'].forEach(function (v) { $('v-' + v).innerHTML = '<div class="empty">Loading…</div>'; }); return; }
     if (state.view === 'dashboard') renderDashboard();
     else if (state.view === 'report') renderReport();
     else if (state.view === 'visits') renderVisits();
+    else if (state.view === 'dealers' && NH.dealers) NH.dealers.render();
   }
 
   function load() {
-    return Promise.all([api('GET', '/api/visits'), api('GET', '/api/quotations')]).then(function (r) {
+    var soft = function (p) { return p.catch(function (er) { if (er && er.message === 'auth') throw er; return null; }); };
+    return Promise.all([api('GET', '/api/visits'), api('GET', '/api/quotations'), soft(api('GET', '/api/dealers')), soft(api('GET', '/api/dealer-activity')), soft(api('GET', '/api/dispatches')), soft(api('GET', '/api/catalog'))]).then(function (r) {
       state.visits = r[0].map(function (x) { x.status = x.status || 'Visit only'; return x; });
       state.quotes = r[1];
+      state.dealersErr = !(r[2] && r[3] && r[4] && r[5]);
+      state.dealers = r[2] || []; state.activity = r[3] || []; state.dispatches = r[4] || []; state.catalog = r[5] || [];
       var first = !state.loaded; state.loaded = true;
       if (first && state.visits.length && !state.visits.some(function (v) { return v.date === state.date; })) state.date = state.visits.reduce(function (m, v) { return v.date > m ? v.date : m; }, '');
       if (NH.quote) NH.quote.dataChanged();
+      if (NH.dealers) NH.dealers.dataChanged();
       var ae = document.activeElement;
       if (!$('vdlg').open && !(ae && ae.closest && ae.closest('.view') && /INPUT|SELECT|TEXTAREA/.test(ae.tagName))) render();
     }, function (e) { if (e.message !== 'auth') { if (!state.loaded) { $('v-' + state.view).innerHTML = '<div class="empty">Could not reach the server. <button class="btn sm" id="retry">Try again</button></div>'; var rb = $('retry'); if (rb) rb.onclick = load; } } });
@@ -201,6 +207,7 @@
       '<div class="card"><h2>Follow-ups waiting</h2>' + followList(V) + '</div></div>';
     h += '<div class="card" style="margin-bottom:14px"><h2>Sales team</h2>' + teamTable(V, Q) + '</div>';
     h += '<div class="grid g3"><div class="card"><h2>Top locations</h2>' + bars(count(V, function (v) { return v.location; }), 7) + '</div><div class="card"><h2>Where clients come from</h2>' + bars(count(V, function (v) { return v.reference; }), 7) + '</div><div class="card"><h2>Latest quotations</h2>' + recentQuotes() + '</div></div>';
+    if (NH.dealers) h += NH.dealers.dashCard();
     $('v-dashboard').innerHTML = h;
     drawCharts();
   }
@@ -287,6 +294,7 @@
     if (Q.length) { L.push('', '*Quotations*'); Q.forEach(function (q) { L.push('• #' + q.no + ' ' + (q.client || '-') + ' – PKR ' + fmt(q.total) + ' – ' + q.status + (q.sales ? ' (' + q.sales + ')' : '')); }); }
     var f = list.filter(function (v) { return NHS.needsAction(v.status); });
     if (f.length) { L.push('', '*Follow-ups needed*'); f.forEach(function (v) { L.push('• ' + v.client + ' – ' + (v.remarks || v.interest || v.status) + (v.salesperson ? ' (' + v.salesperson + ')' : '')); }); }
+    if (NH.dealers) NH.dealers.reportLines(a, b).forEach(function (x) { L.push(x); });
     return L.join('\n');
   }
   function renderReport() {
@@ -295,7 +303,8 @@
     h += '<div class="row" style="margin-bottom:6px"><div class="seg" role="group" aria-label="Period">' + ['day', 'week', 'month'].map(function (p) { return '<button data-period="' + p + '" class="' + (state.period === p ? 'on' : '') + '">' + { day: 'Day', week: 'Week', month: 'Month' }[p] + '</button>'; }).join('') + '</div><button class="btn sm" data-step="-1" aria-label="Previous">‹</button><input class="inp" type="date" id="repdate" value="' + state.date + '"><button class="btn sm" data-step="1" aria-label="Next">›</button><button class="btn sm" data-today>Today</button></div>';
     h += '<h2 style="font-size:19px;font-weight:650;margin:16px 0 0;text-transform:none;letter-spacing:-.01em">' + esc(periodLabel(r[0], r[1])) + '</h2>';
     h += '<div class="kpis k6" style="margin-top:12px"><div class="kpi"><div class="l">Visits</div><div class="n">' + s.total + '</div></div><div class="kpi"><div class="l">Sales</div><div class="n" style="color:var(--good)">' + s.sale + '</div></div><div class="kpi"><div class="l">Follow-ups</div><div class="n">' + s.fu + '</div></div><div class="kpi"><div class="l">Samples</div><div class="n">' + s.sample + '</div></div><div class="kpi"><div class="l">With architect / designer</div><div class="n">' + s.arch + '</div></div><div class="kpi key"><div class="l">Quotations</div><div class="n">' + Q.length + '</div><div class="d">' + (Q.length ? 'PKR ' + fmt(qv) : '') + '</div></div></div>';
-    if (!list.length && !Q.length) {
+    var dl = NH.dealers ? NH.dealers.reportLines(r[0], r[1]).length : 0;
+    if (!list.length && !Q.length && !dl) {
       h += '<div class="card empty">No visits recorded for this ' + state.period + '.' + (NH.canEdit() ? '<br><button class="btn primary" style="margin-top:12px" data-newvisit>Add a visit</button>' : '') + '</div>';
     } else {
       if (list.length) h += visitTable(list, { dates: state.period !== 'day', actions: true });
