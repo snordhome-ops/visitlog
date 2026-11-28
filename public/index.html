@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#232120">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Nord Home Sales Desk</title>
 <link rel="icon" href="/logo.png">
@@ -56,6 +60,7 @@
 
 <dialog id="vdlg" aria-labelledby="vdlgT"></dialog>
 <dialog id="ddlg" aria-label="Dealer"></dialog>
+<dialog id="pdlg" aria-label="Receipt"></dialog>
 <div id="toast" class="toast" hidden role="status"></div>
 
 <script src="/statuses.js"></script>
@@ -63,5 +68,6 @@
 <script src="/quote.js"></script>
 <script src="/app.js"></script>
 <script src="/dealers.js"></script>
+<script>if("serviceWorker"in navigator)addEventListener("load",function(){navigator.serviceWorker.register("/sw.js").catch(function(){})})</script>
 </body>
 </html>

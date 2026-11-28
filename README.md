@@ -41,6 +41,19 @@ Dealers → four tabs: **Dealers** (list, search, filters, dealer card with hist
 - Keeping samples updated: add every sample code under Catalog. Original set = tick "Original set". For each new launch add the codes with today's date; every dealer who got a full set earlier then appears under Samples → needs updating, and one click creates the dispatch.
 - Logging a follow-up clears the due date unless you set a new one; dealer follow-ups and dispatches also appear on the Dashboard and in the daily report text.
 
+## Version 3 additions
+
+**Before you deploy, run the latest `supabase.sql` once** (Supabase → SQL Editor → paste → Run). It adds the stock table, a photo column for dispatches and a private storage bucket for receipts. It is safe to run again. Dealer saves will fail until it has been run. No new environment variables.
+
+- **Quotation follow-ups.** Every open quotation has a follow-up date (default: 3 days after saving). They share the Dealers → Follow-ups queue and the dashboard list with dealers. Mark them Won or Lost, push +1 week or open the quote from there. You can also change the date in the Quotations list.
+- **Dealer links.** A visit is linked to a dealer when its Dealer, Reference, Architect or Client text contains the dealer's name (5+ letters). A quotation is linked through the visit it was created from (the Quote button), otherwise by its client name. Each dealer card shows these visits and quotes.
+- **Dealer performance.** The dealer list shows quote value, number of quotes and last order. Sort by quote value or by last order to find dealers who got samples but never ordered ("Has samples, no order yet" filter).
+- **Sample stock.** Samples tab → Full-set stock. Enter the opening count once, add "Received" when new sets arrive and "Written off" for losses. Full-set dispatches reduce stock when marked Sent or Delivered; "To be sent" ones are counted as promised. Set a reorder level to get the warning on the dashboard and in the daily report.
+- **Receipts.** In a dispatch you can attach a photo (compressed on the phone) or a PDF up to 2.5 MB. Open it later with the Receipt button.
+- **Phone install.** Open the site on the phone, then Chrome menu → Add to Home screen (iPhone: Share → Add to Home Screen).
+- **Tidy-up tools.** Dealers → the "Tidy up" card filters dealers with no owner, city, type or follow-up date. Use Edit and Save & next to fix them quickly, and "Schedule undated follow-ups" to spread dates over working days.
+- **Long lists.** Dealers and visits show 50 / 100 at a time with a Show more button. If you pass several thousand records, the next step is server-side paging.
+
 ## Where things are
 - `public/index.html`, `style.css`, `app.js`, `charts.js`, `quote.js` - the app (login, dashboard, report, visits, quotation maker).
 - `public/logo.png` - the Nord Home logo, used on the login screen, sidebar, quotation and Excel export.

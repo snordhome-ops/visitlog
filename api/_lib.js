@@ -17,6 +17,13 @@ async function sb(path, opts = {}) {
   return t ? JSON.parse(t) : null;
 }
 
+async function storage(path, opts = {}) {
+  return fetch(BASE + '/storage/v1/object/' + path, {
+    ...opts,
+    headers: { apikey: SERVICE_KEY, Authorization: 'Bearer ' + SERVICE_KEY, ...(opts.headers || {}) },
+  });
+}
+
 async function gotrue(path, opts = {}) {
   return fetch(BASE + '/auth/v1/' + path, {
     ...opts,
@@ -64,4 +71,4 @@ async function listAll(table, select, order) {
 }
 
 const rid = () => 'v' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
-module.exports = { sb, gotrue, guard, listAll, rid, configured };
+module.exports = { sb, storage, gotrue, guard, listAll, rid, configured };

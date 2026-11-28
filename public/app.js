@@ -5,7 +5,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var STATUSES = NHS.names;
   var ARCH = ['', 'Yes', 'No', 'Designer', 'Carpenter'];
-  var state = NH.state = { visits: [], quotes: [], dealers: [], activity: [], dispatches: [], catalog: [], dealersErr: false, loaded: false, view: 'dashboard', range: 30, period: 'day', date: today(), filter: { q: '', sp: '', status: '', month: '' }, editing: null, confirmDel: null };
+  var state = NH.state = { visits: [], quotes: [], stock: [], vlimit: 100, dealers: [], activity: [], dispatches: [], catalog: [], dealersErr: false, loaded: false, view: 'dashboard', range: 30, period: 'day', date: today(), filter: { q: '', sp: '', status: '', month: '' }, editing: null, confirmDel: null };
 
   /* ---------- helpers ---------- */
   function pad(n) { return String(n).padStart(2, '0'); }
@@ -91,6 +91,7 @@
     });
   }
   NH.api = api;
+  NH.blob = function (path) { return fetch(path, { headers: { Authorization: 'Bearer ' + (SESS && SESS.access_token) } }).then(function (r) { if (!r.ok) throw new Error('file'); return r.blob(); }); };
 
   /* ---------- login / logout ---------- */
   function showLogin(msg, info) {
@@ -146,11 +147,11 @@
 
   function load() {
     var soft = function (p) { return p.catch(function (er) { if (er && er.message === 'auth') throw er; return null; }); };
-    return Promise.all([api('GET', '/api/visits'), api('GET', '/api/quotations'), soft(api('GET', '/api/dealers')), soft(api('GET', '/api/dealer-activity')), soft(api('GET', '/api/dispatches')), soft(api('GET', '/api/catalog'))]).then(function (r) {
+    return Promise.all([api('GET', '/api/visits'), api('GET', '/api/quotations'), soft(api('GET', '/api/dealers')), soft(api('GET', '/api/dealer-activity')), soft(api('GET', '/api/dispatches')), soft(api('GET', '/api/catalog')), soft(api('GET', '/api/stock'))]).then(function (r) {
       state.visits = r[0].map(function (x) { x.status = x.status || 'Visit only'; return x; });
       state.quotes = r[1];
       state.dealersErr = !(r[2] && r[3] && r[4] && r[5]);
-      state.dealers = r[2] || []; state.activity = r[3] || []; state.dispatches = r[4] || []; state.catalog = r[5] || [];
+      state.dealers = r[2] || []; state.activity = r[3] || []; state.dispatches = r[4] || []; state.catalog = r[5] || []; state.stock = r[6] || []; state.stockOk = !!r[6];
       var first = !state.loaded; state.loaded = true;
       if (first && state.visits.length && !state.visits.some(function (v) { return v.date === state.date; })) state.date = state.visits.reduce(function (m, v) { return v.date > m ? v.date : m; }, '');
       if (NH.quote) NH.quote.dataChanged();
@@ -341,8 +342,8 @@
       return void ($('v-visits').innerHTML = h + '<div class="card empty"><b>No visits saved yet.</b><br>' + (NH.canEdit() ? 'Load the 176 visits from your Excel sheet, or add your first visit.<div class="row" style="justify-content:center;margin-top:14px"><button class="btn primary" data-seed>Load existing visits</button><button class="btn" data-newvisit>Add a visit</button></div>' : 'Ask an editor to add visits.') + '</div>');
     }
     h += '<div class="row" style="margin-bottom:12px"><input class="inp" id="q" type="search" placeholder="Search name, phone, remarks…" value="' + esc(f.q) + '" style="min-width:220px;flex:1;max-width:320px"><select class="sel" id="fsp">' + o(sps, f.sp, 'All sales persons', spName) + '</select><select class="sel" id="fst">' + statusOptions(f.status, 'All statuses') + '</select><select class="sel" id="fmo">' + o(months, f.month, 'All months', function (m) { return parse(m + '-01').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }); }) + '</select><span class="note">' + list.length + ' of ' + state.visits.length + '</span></div>';
-    h += list.length ? visitTable(list.slice(0, 300), { dates: true, actions: true }) : '<div class="card empty">No visits match.</div>';
-    if (list.length > 300) h += '<div class="note" style="margin-top:8px">Showing the latest 300. Narrow the filters to see others.</div>';
+    h += list.length ? visitTable(list.slice(0, state.vlimit), { dates: true, actions: true }) : '<div class="card empty">No visits match.</div>';
+    if (list.length > state.vlimit) h += '<div class="row" style="margin-top:10px"><button class="btn" data-vmore>Show 100 more</button><span class="note">Showing ' + state.vlimit + ' of ' + list.length + '. Use the filters to narrow down.</span></div>';
     $('v-visits').innerHTML = h;
   }
 
@@ -401,6 +402,7 @@
     if (d.askdel) { state.confirmDel = d.askdel; render(); return; }
     if (t.hasAttribute('data-cancel-del')) { state.confirmDel = null; render(); return; }
     if (d.del) { state.confirmDel = null; api('DELETE', '/api/visits?id=' + encodeURIComponent(d.del)).then(function () { toast('Visit deleted'); load(); }, function (er) { toast(er.status === 403 ? 'Your account is view-only.' : 'Could not delete'); }); return; }
+    if (t.hasAttribute('data-vmore')) { state.vlimit += 100; renderVisits(); return; }
     if (t.hasAttribute('data-csv')) { exportCsv(); return; }
     if (t.hasAttribute('data-seed')) { seed(); return; }
   });

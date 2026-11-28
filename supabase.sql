@@ -94,3 +94,21 @@ alter table public.dealers enable row level security;
 alter table public.dealer_activity enable row level security;
 alter table public.sample_dispatches enable row level security;
 alter table public.sample_catalog enable row level security;
+
+-- ---------------------------------------------------------------
+-- Version 3 additions (safe to run again)
+-- ---------------------------------------------------------------
+alter table public.sample_dispatches add column if not exists photo text not null default '';
+
+create table if not exists public.sample_stock (       -- full-set stock ledger
+  id          text primary key,
+  kind        text not null default 'Received',  -- Opening, Received, Written off, Reorder level
+  qty         integer not null default 0,
+  date        date not null,
+  note        text not null default '',
+  created     bigint not null default 0
+);
+alter table public.sample_stock enable row level security;
+
+-- private bucket for delivery photos / receipts
+insert into storage.buckets (id, name, public) values ('attachments', 'attachments', false) on conflict (id) do nothing;

@@ -20,7 +20,7 @@ function clean(b) {
   total += num(b.freight) - num(b.discount);
   const data = {
     no, date: b.date, client: str(b.client, 200), contact: str(b.contact, 60), sales: str(b.sales, 120), scontact: str(b.scontact, 60),
-    items, freight: str(b.freight, 30), discount: str(b.discount, 30), advance: str(b.advance, 30), terms: str(b.terms, 12000),
+    items, follow: /^\d{4}-\d{2}-\d{2}$/.test(str(b.follow, 10)) ? b.follow : '', vid: str(b.vid, 60), freight: str(b.freight, 30), discount: str(b.discount, 30), advance: str(b.advance, 30), terms: str(b.terms, 12000),
   };
   return {
     id: no, date: data.date, client: data.client, sales: data.sales, contact: data.contact,

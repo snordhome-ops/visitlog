@@ -25,7 +25,7 @@
     saved().forEach(function (q) { var x = parseInt(q.no, 10); if (x && x > n) n = x; });
     return String(n + 1);
   }
-  function newQuote() { return { no: nextNo(), date: today(), client: '', contact: '', sales: defaults.sales, scontact: defaults.scontact, items: [blankItem()], freight: '', discount: '', advance: '', terms: TERMS, status: 'Open' }; }
+  function newQuote() { return { no: nextNo(), date: today(), client: '', contact: '', sales: defaults.sales, scontact: defaults.scontact, items: [blankItem()], freight: '', discount: '', advance: '', terms: TERMS, status: 'Open', follow: '', vid: '' }; }
   function totals() {
     var sales = 0, ret = 0; S.items.forEach(function (i) { var v = lineTotal(i); if (v < 0) ret -= v; else sales += v; });
     var total = sales - ret + num(S.freight) - num(S.discount);
@@ -129,9 +129,10 @@
   function saveQ() {
     if (!S.client.trim() && !S.items.some(function (i) { return i.p; })) { toast('Add a client name or an item first'); return; }
     var b = $('bSave'); b.disabled = true;
+    if (S.status === 'Open' && !S.follow) S.follow = NH.addDays(NH.today(), 3);
     put(S).then(function () {
       var n = parseInt(S.no, 10); if (n && n > (store('lastNo') || 0)) store('lastNo', n);
-      toast('Saved quotation #' + S.no); return NH.reload();
+      toast('Saved quotation #' + S.no + (S.status === 'Open' && S.follow ? ' · follow-up ' + NH.dShort(S.follow) : '')); return NH.reload();
     }, function (e) { toast(e.status === 403 ? 'Your account is view-only.' : 'Could not save. Check your connection and try again.'); }).then(function () { b.disabled = false; });
   }
 
@@ -143,10 +144,10 @@
     var h = '<div class="row" style="margin-bottom:12px"><input class="inp" id="qsearch" type="search" placeholder="Search number, client, sales person…" value="' + esc(filter.q) + '" style="min-width:220px;flex:1;max-width:320px"><select class="sel" id="qfstatus"><option value="">All statuses</option>' + ['Open', 'Won', 'Lost'].map(function (s) { return '<option' + (filter.status === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select><span class="note">' + list.length + ' quotations · PKR ' + fmt(total) + '</span></div>';
     if (!saved().length) h += '<div class="card empty"><b>No saved quotations yet.</b><br>Fill in a quotation and press Save. It will appear here for everyone on your team.</div>';
     else if (!list.length) h += '<div class="card empty">No quotations match.</div>';
-    else h += '<div class="tw"><table><thead><tr><th>No.</th><th>Date</th><th>Client</th><th>Sales person</th><th class="r">Total (PKR)</th><th>Status</th><th></th></tr></thead><tbody>' + list.map(function (x) {
+    else h += '<div class="tw"><table><thead><tr><th>No.</th><th>Date</th><th>Client</th><th>Sales person</th><th class="r">Total (PKR)</th><th>Status</th><th>Follow-up</th><th></th></tr></thead><tbody>' + list.map(function (x) {
       return '<tr><td><b>#' + esc(x.no) + '</b></td><td class="num" style="white-space:nowrap">' + esc(dmy(x.date)) + '</td><td>' + esc(x.client || '—') + (x.contact ? '<div class="mono muted">' + esc(x.contact) + '</div>' : '') + '</td><td>' + esc(x.sales) + '</td><td class="r">' + fmt(x.total) + '</td><td>' +
         (ed ? '<select class="sel" data-qstatus="' + esc(x.no) + '" style="padding:4px 8px">' + ['Open', 'Won', 'Lost'].map(function (s) { return '<option' + (x.status === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>' : '<span class="pill p-' + esc(x.status) + '">' + esc(x.status) + '</span>') +
-        '</td><td style="white-space:nowrap"><button class="btn sm" data-qopen="' + esc(x.no) + '">Open</button> ' + (ed ? (confirmDel === x.no ? '<button class="btn sm danger" data-qdel="' + esc(x.no) + '">Delete?</button> <button class="btn sm" data-qcancel>No</button>' : '<button class="btn sm danger" data-qask="' + esc(x.no) + '">Delete</button>') : '') + '</td></tr>';
+        '</td><td>' + (x.status !== 'Open' ? '<span class="muted">–</span>' : ed ? '<input type="date" class="inp" data-qfollow="' + esc(x.no) + '" value="' + esc(x.follow || '') + '" style="padding:4px 8px"' + (x.follow && x.follow < today() ? ' title="Overdue"' : '') + '>' : esc(x.follow ? dmy(x.follow) : '–')) + '</td><td style="white-space:nowrap"><button class="btn sm" data-qopen="' + esc(x.no) + '">Open</button> ' + (ed ? (confirmDel === x.no ? '<button class="btn sm danger" data-qdel="' + esc(x.no) + '">Delete?</button> <button class="btn sm" data-qcancel>No</button>' : '<button class="btn sm danger" data-qask="' + esc(x.no) + '">Delete</button>') : '') + '</td></tr>';
     }).join('') + '</tbody></table></div>';
     $('q-list').innerHTML = h;
   }
@@ -176,6 +177,8 @@
       if (d.qdel != null) { confirmDel = null; NH.api('DELETE', '/api/quotations?id=' + encodeURIComponent(d.qdel)).then(function () { toast('Deleted #' + d.qdel); return NH.reload(); }, function () { toast('Could not delete'); }); }
     });
     $('q-list').addEventListener('change', function (e) {
+      var nf = e.target.getAttribute('data-qfollow');
+      if (nf != null) { var qq = saved().filter(function (x) { return x.no === nf; })[0]; if (!qq) return; var cc = JSON.parse(JSON.stringify(qq)); cc.follow = e.target.value; put(cc).then(function () { toast('Follow-up for #' + nf + (cc.follow ? ' set to ' + NH.dShort(cc.follow) : ' cleared')); return NH.reload(); }, function () { toast('Could not update follow-up'); }); return; }
       var no = e.target.getAttribute('data-qstatus'); if (no == null) return;
       var q = saved().filter(function (x) { return x.no === no; })[0]; if (!q) return;
       var c = JSON.parse(JSON.stringify(q)); c.status = e.target.value;
@@ -308,8 +311,9 @@ function buildXlsx(logoBytes){
     init: init,
     show: function () { perms(); products(); renderSheet(); if (tab === 'list') renderList(); },
     dataChanged: function () { var c = $('qcount'); if (c) c.textContent = saved().length ? '(' + saved().length + ')' : ''; perms(); products(); if (tab === 'list' && NH.state.view === 'quotes') renderList(); },
+    openNo: function (no) { var q = saved().filter(function (x) { return x.no === no; })[0]; if (!q) return; S = JSON.parse(JSON.stringify(q)); delete S.total; delete S.updated; NH.go('quotes'); fillForm(); renderItems(); refresh(); setTab('edit'); window.scrollTo(0, 0); },
     fromVisit: function (v) {
-      S = newQuote(); S.client = v.client || ''; S.contact = v.phone || ''; if (v.salesperson) S.sales = v.salesperson; if (v.interest) S.items[0].p = v.interest;
+      S = newQuote(); S.vid = v.id || ''; S.client = v.client || ''; S.contact = v.phone || ''; if (v.salesperson) S.sales = v.salesperson; if (v.interest) S.items[0].p = v.interest;
       fillForm(); renderItems(); refresh(); setTab('edit'); NH.go('quotes'); toast('New quotation #' + S.no + ' for ' + S.client);
     }
   };
