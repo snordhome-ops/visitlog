@@ -38,9 +38,9 @@
     if (!S.status) S.status = 'Open';
     $('v-quotes').innerHTML =
       '<div class="ph"><div><h1>Quotations</h1><p>Fill in the details. The quotation updates as you type.</p></div><div class="acts">' +
-      '<button class="btn" id="bNew">New quotation</button><button class="btn primary" id="bSave">Save</button><button class="btn" id="bCopy">Copy as text</button><button class="btn" id="bPrint">Print / Save PDF</button><button class="btn" id="bXlsx">Download Excel</button></div></div>' +
+      '<button class="btn" id="bNew">New quotation</button><button class="btn" id="bImport" title="Open a quotation PDF as an editable quotation">Import PDF</button><input type="file" id="qPdf" accept="application/pdf,.pdf" hidden><button class="btn primary" id="bSave">Save</button><button class="btn" id="bCopy">Copy as text</button><button class="btn" id="bPrint">Print / Save PDF</button><button class="btn" id="bXlsx">Download Excel</button></div></div>' +
       '<div class="tabs" id="qtabs"><button data-qt="edit" class="on">Editor</button><button data-qt="list">All quotations <span class="muted" id="qcount"></span></button></div>' +
-      '<div class="qapp" id="q-edit"><div class="qcol">' +
+      '<div class="qapp" id="q-edit"><div class="qcol"><div class="msg" id="qimp" hidden style="background:var(--warn-soft);color:var(--warn)"></div>' +
       '<section class="card"><h2>Quotation details</h2><div class="g2">' +
       '<label class="field">Quotation / Invoice no.<input id="f_no" inputmode="numeric"></label><label class="field">Date<input id="f_date" type="date"></label>' +
       '<label class="field">Client name<input id="f_client" autocomplete="off"></label><label class="field">Client contact no.<input id="f_contact" inputmode="tel"></label>' +
@@ -118,7 +118,7 @@
     var prods = {}; saved().concat([S]).forEach(function (q) { (q.items || []).forEach(function (i) { if (i.p) prods[i.p] = 1; }); });
     $('dl_p').innerHTML = Object.keys(prods).map(function (p) { return '<option value="' + esc(p) + '">'; }).join('');
   }
-  function perms() { var ed = NH.canEdit(); $('bSave').hidden = !ed; $('bNew').hidden = !ed; }
+  function perms() { var ed = NH.canEdit(); $('bSave').hidden = !ed; $('bNew').hidden = !ed; $('bImport').hidden = !ed; }
   function setTab(t) {
     tab = t; $('q-edit').hidden = t !== 'edit'; $('q-list').hidden = t !== 'list';
     document.querySelectorAll('#qtabs button').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-qt') === t); });
@@ -132,7 +132,7 @@
     if (S.status === 'Open' && !S.follow) S.follow = NH.addDays(NH.today(), 3);
     put(S).then(function () {
       var n = parseInt(S.no, 10); if (n && n > (store('lastNo') || 0)) store('lastNo', n);
-      toast('Saved quotation #' + S.no + (S.status === 'Open' && S.follow ? ' · follow-up ' + NH.dShort(S.follow) : '')); return NH.reload();
+      $('qimp').hidden = true; toast('Saved quotation #' + S.no + (S.status === 'Open' && S.follow ? ' · follow-up ' + NH.dShort(S.follow) : '')); return NH.reload();
     }, function (e) { toast(e.status === 403 ? 'Your account is view-only.' : 'Could not save. Check your connection and try again.'); }).then(function () { b.disabled = false; });
   }
 
@@ -167,7 +167,26 @@
     $('bAdd').onclick = function () { S.items.push(blankItem()); renderItems(); refresh(); var ins = $('items').querySelectorAll('.item'); ins[ins.length - 1].querySelector('input').focus(); };
     $('bTermsReset').onclick = function () { S.terms = TERMS; fillForm(); refresh(); };
     $('bSave').onclick = saveQ;
-    $('bNew').onclick = function () { S = newQuote(); fillForm(); renderItems(); refresh(); setTab('edit'); toast('New quotation #' + S.no); $('f_client').focus(); };
+    $('bImport').onclick = function () { $('qPdf').click(); };
+    $('qPdf').onchange = function (e) {
+      var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      toast('Reading PDF…');
+      NH.pdfImport.fromFile(f, TERMS).then(function (r) {
+        var q = r.q, msg = [];
+        if (!q.date) q.date = today(); if (!q.no) q.no = nextNo(); if (!q.sales) q.sales = defaults.sales; if (!q.terms) q.terms = TERMS;
+        var ex = saved().filter(function (x) { return x.no === q.no; })[0];
+        if (ex) {
+          if (confirm('Quotation #' + q.no + ' is already saved.\n\nOK = open it under the same number (saving will replace the saved one).\nCancel = import as a new quotation with the next free number.')) { q.status = ex.status; q.follow = ex.follow || ''; q.vid = ex.vid || ''; }
+          else q.no = nextNo();
+        }
+        S = q; fillForm(); renderItems(); refresh(); setTab('edit'); window.scrollTo(0, 0);
+        var calc = totals().total; msg = r.warnings.slice();
+        if (r.pdfTotal != null && Math.abs(r.pdfTotal - calc) > 1) msg.push('The PDF shows a total of PKR ' + fmt(r.pdfTotal) + " but the items add up to PKR " + fmt(calc) + '. Please check the quantities and rates.');
+        $('qimp').hidden = false; $('qimp').innerHTML = '<b>Imported from ' + esc(f.name) + '.</b> Check the items and charges, edit what you need, then press Save.' + (msg.length ? '<br>' + msg.map(esc).join('<br>') : '');
+        toast('Imported quotation #' + q.no + ' from PDF');
+      }, function (er) { toast(er && er.message ? er.message : 'Could not read this PDF'); });
+    };
+    $('bNew').onclick = function () { $('qimp').hidden = true; S = newQuote(); fillForm(); renderItems(); refresh(); setTab('edit'); toast('New quotation #' + S.no); $('f_client').focus(); };
     $('qtabs').addEventListener('click', function (e) { var t = e.target.closest('button'); if (t) setTab(t.getAttribute('data-qt')); });
     $('q-list').addEventListener('click', function (e) {
       var t = e.target.closest('button'); if (!t) return; var d = t.dataset;

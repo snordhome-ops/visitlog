@@ -54,6 +54,10 @@ Dealers → four tabs: **Dealers** (list, search, filters, dealer card with hist
 - **Tidy-up tools.** Dealers → the "Tidy up" card filters dealers with no owner, city, type or follow-up date. Use Edit and Save & next to fix them quickly, and "Schedule undated follow-ups" to spread dates over working days.
 - **Long lists.** Dealers and visits show 50 / 100 at a time with a Show more button. If you pass several thousand records, the next step is server-side paging.
 
+## Import a quotation PDF
+
+Quotations → **Import PDF**. Choose a Nord Home quotation PDF (made by this app or the original quotation maker). The client, contact, sales person, date, items, freight, discount, advance and terms are filled in so you can edit them and press Save. If the PDF total does not match the items, a warning is shown. If that quotation number is already saved you are asked whether to replace it or import it under the next free number. It only works on PDFs that contain real text (not scans or photos). The PDF reader (pdf.js, Apache licence) is in `public/vendor` and loads only when you use the button.
+
 ## Where things are
 - `public/index.html`, `style.css`, `app.js`, `charts.js`, `quote.js` - the app (login, dashboard, report, visits, quotation maker).
 - `public/logo.png` - the Nord Home logo, used on the login screen, sidebar, quotation and Excel export.
