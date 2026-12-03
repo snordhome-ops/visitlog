@@ -11,16 +11,18 @@ function clean(b) {
   if (!no || /[\/?#%]/.test(no)) return null;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(str(b.date, 10))) return null;
   if (!Array.isArray(b.items) || b.items.length > 200) return null;
-  const items = b.items.map((i) => ({ t: i.t === 'R' ? 'R' : 'S', p: str(i.p, 300), u: str(i.u, 40), q: str(i.q, 30), l: str(i.l, 30), r: str(i.r, 30) }));
-  let total = 0;
+  const items = b.items.map((i) => ({ t: i.t === 'R' ? 'R' : 'S', p: str(i.p, 300), u: str(i.u, 40), q: str(i.q, 30), l: str(i.l, 30), r: str(i.r, 30), d: str(i.d, 10) }));
+  const pct = (v) => Math.min(100, Math.max(0, num(v)));
+  let sales = 0, ret = 0;
   for (const i of items) {
-    const v = num(i.q) * (i.r.trim() !== '' ? num(i.r) : num(i.l));
-    total += i.t === 'R' ? -v : v;
+    const v = num(i.q) * (i.r.trim() !== '' ? num(i.r) : num(i.l)) * (1 - pct(i.d) / 100);
+    if (i.t === 'R') ret += v; else sales += v;
   }
-  total += num(b.freight) - num(b.discount);
+  const sub = sales - ret;
+  const total = sub - (sub > 0 ? sub * pct(b.discp) / 100 : 0) + num(b.freight) - num(b.discount);
   const data = {
     no, date: b.date, client: str(b.client, 200), contact: str(b.contact, 60), sales: str(b.sales, 120), scontact: str(b.scontact, 60),
-    items, follow: /^\d{4}-\d{2}-\d{2}$/.test(str(b.follow, 10)) ? b.follow : '', vid: str(b.vid, 60), freight: str(b.freight, 30), discount: str(b.discount, 30), advance: str(b.advance, 30), terms: str(b.terms, 12000),
+    items, follow: /^\d{4}-\d{2}-\d{2}$/.test(str(b.follow, 10)) ? b.follow : '', vid: str(b.vid, 60), freight: str(b.freight, 30), discount: str(b.discount, 30), discp: str(b.discp, 10), advance: str(b.advance, 30), terms: str(b.terms, 12000),
   };
   return {
     id: no, date: data.date, client: data.client, sales: data.sales, contact: data.contact,

@@ -54,6 +54,10 @@ Dealers → four tabs: **Dealers** (list, search, filters, dealer card with hist
 - **Tidy-up tools.** Dealers → the "Tidy up" card filters dealers with no owner, city, type or follow-up date. Use Edit and Save & next to fix them quickly, and "Schedule undated follow-ups" to spread dates over working days.
 - **Long lists.** Dealers and visits show 50 / 100 at a time with a Show more button. If you pass several thousand records, the next step is server-side paging.
 
+## Discounts in quotations
+
+Each item has a **Disc. %** (taken off that line, shown as "(Disc. 10%)" on the sheet). Under Charges, **Discount on total (%)** is taken off the items subtotal automatically, and **Additional discount (PKR)** is taken off after that. Order: items (with their discounts) − returns − total discount % − additional PKR discount + freight = total. The same maths is used in the editor, printed sheet, Excel download (live formulas), copied text, saved total and PDF import. Older quotations are unchanged.
+
 ## Import a quotation PDF
 
 Quotations → **Import PDF**. Choose a Nord Home quotation PDF (made by this app or the original quotation maker). The client, contact, sales person, date, items, freight, discount, advance and terms are filled in so you can edit them and press Save. If the PDF total does not match the items, a warning is shown. If that quotation number is already saved you are asked whether to replace it or import it under the next free number. It only works on PDFs that contain real text (not scans or photos). The PDF reader (pdf.js, Apache licence) is in `public/vendor` and loads only when you use the button.

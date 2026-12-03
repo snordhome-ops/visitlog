@@ -10,7 +10,7 @@
   }
   var PCT = [7, 33, 11, 8, 13, 13, 15];
   var HEAD = [/^sr/i, /^product/i, /^unit$/i, /^qty/i, /^unit\s*price/i, /^rate/i, /^price/i];
-  var EXTRA = /^(sales total|less:? ?returns|freight|discount|total amount|advance payment|balance payment|refund payable)/i;
+  var EXTRA = /^(sales total|sub total|less:? ?returns|freight|discount|total amount|advance payment|balance payment|refund payable)/i;
   function num(v) { var n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.]/g, '')); return isNaN(n) ? 0 : n; }
   function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
 
@@ -55,7 +55,7 @@
 
   // items: [{s,x,y,w,h}] in PDF content order. std: the standard terms text. Returns { q, warnings, pdfTotal }.
   function parse(items, std) {
-    var warn = [], q = { no: '', date: '', client: '', contact: '', sales: '', scontact: '', items: [], freight: '', discount: '', advance: '', terms: '', status: 'Open', follow: '', vid: '' };
+    var warn = [], q = { no: '', date: '', client: '', contact: '', sales: '', scontact: '', items: [], freight: '', discp: '', discount: '', advance: '', terms: '', status: 'Open', follow: '', vid: '' };
     var iProd = -1; items.forEach(function (it, k) { if (iProd < 0 && /^product\s*name/i.test(it.s.trim())) iProd = k; });
     if (iProd < 0) throw new Error('This does not look like a Nord Home quotation (no item table found).');
     var hy = items[iProd].y;
@@ -104,9 +104,9 @@
     body.forEach(function (it) { if (EXTRA.test(it.s.trim())) return; rows.forEach(function (r) { if (it.y >= r.lo && it.y < r.hi && it.y < exY - 0.1) r.cells[col(it)].push(it); }); });
     rows.forEach(function (r) {
       var t = r.cells.map(function (c) { return join(c.sort(function (a, b) { return a.y - b.y || a.x - b.x; })); });
-      var ret = /\(\s*return\s*\)/i.test(t[1]);
+      var ret = /\(\s*return\s*\)/i.test(t[1]), dm = /\(\s*disc(?:ount)?\.?\s*([0-9.]+)\s*%\s*\)/i.exec(t[1]);
       function nm(s) { var x = String(s || '').replace(/[^0-9.]/g, ''); return x === '' || isNaN(parseFloat(x)) ? '' : String(parseFloat(x)); }
-      var it = { t: ret ? 'R' : 'S', p: clean(t[1].replace(/\(\s*return\s*\)/i, '')), u: t[2], q: String(t[3]).replace(/,/g, ''), l: nm(t[4]), r: nm(t[5]) };
+      var it = { t: ret ? 'R' : 'S', p: clean(t[1].replace(/\(\s*return\s*\)/i, '').replace(/\(\s*disc(?:ount)?\.?\s*[0-9.]+\s*%\s*\)/i, '')), d: dm ? String(parseFloat(dm[1])) : '', u: t[2], q: String(t[3]).replace(/,/g, ''), l: nm(t[4]), r: nm(t[5]) };
       if (it.p || it.q || it.l || it.r) q.items.push(it);
     });
     if (!q.items.length) throw new Error('No item rows were found in this PDF.');
@@ -118,7 +118,7 @@
       if (!lab && !/^(sales total|less|freight|discount|total|advance|balance|refund)/i.test(l.text)) return;
       var key = (lab ? lab.s : l.text).trim().toLowerCase(), v = val && val !== lab ? num(val.s) : num(l.text.replace(/^[^0-9]*/, ''));
       if (/^freight/.test(key)) q.freight = v ? String(v) : '';
-      else if (/^discount/.test(key)) q.discount = v ? String(v) : '';
+      else if (/^discount/.test(key)) { var pm = /discount\s*\(\s*([0-9.]+)\s*%/i.exec(l.text); if (pm) q.discp = String(parseFloat(pm[1])); else q.discount = v ? String(v) : ''; }
       else if (/^advance/.test(key)) q.advance = v ? String(v) : '';
       else if (/^total amount/.test(key)) pdfTotal = v;
     });

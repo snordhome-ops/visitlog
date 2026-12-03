@@ -11,25 +11,28 @@
   function today() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
   function dmy(iso) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ''); return m ? m[3] + '-' + m[2] + '-' + m[1].slice(2) : (iso || ''); }
   function toast(m) { NH.toast(m); }
-  function blankItem() { return { t: 'S', p: '', u: 'Sheet', q: '', l: '', r: '' }; }
+  function blankItem() { return { t: 'S', p: '', u: 'Sheet', q: '', l: '', r: '', d: '' }; }
+  function pct(v) { var n = num(v); return n < 0 ? 0 : n > 100 ? 100 : n; }
+  function pc(v) { return String(Math.round(pct(v) * 100) / 100); }
   function isRet(i) { return i.t === 'R'; }
-  function lineTotal(i) { var v = num(i.q) * (String(i.r).trim() !== '' ? num(i.r) : num(i.l)); return isRet(i) ? -v : v; }
+  function lineTotal(i) { var v = num(i.q) * (String(i.r).trim() !== '' ? num(i.r) : num(i.l)) * (1 - pct(i.d) / 100); return isRet(i) ? -v : v; }
   function saved() { return (NH.state && NH.state.quotes) || []; }
 
   var defaults = store('defaults') || { sales: 'Mr. Kamran Akbar', scontact: '' };
   var S = null, tab = 'edit', confirmDel = null, filter = { q: '', status: '' };
-  var FIELDS = ['no', 'date', 'client', 'contact', 'sales', 'scontact', 'freight', 'discount', 'advance', 'terms'];
+  var FIELDS = ['no', 'date', 'client', 'contact', 'sales', 'scontact', 'freight', 'discp', 'discount', 'advance', 'terms'];
 
   function nextNo() {
     var n = store('lastNo') || 5771;
     saved().forEach(function (q) { var x = parseInt(q.no, 10); if (x && x > n) n = x; });
     return String(n + 1);
   }
-  function newQuote() { return { no: nextNo(), date: today(), client: '', contact: '', sales: defaults.sales, scontact: defaults.scontact, items: [blankItem()], freight: '', discount: '', advance: '', terms: TERMS, status: 'Open', follow: '', vid: '' }; }
+  function newQuote() { return { no: nextNo(), date: today(), client: '', contact: '', sales: defaults.sales, scontact: defaults.scontact, items: [blankItem()], freight: '', discp: '', discount: '', advance: '', terms: TERMS, status: 'Open', follow: '', vid: '' }; }
   function totals() {
     var sales = 0, ret = 0; S.items.forEach(function (i) { var v = lineTotal(i); if (v < 0) ret -= v; else sales += v; });
-    var total = sales - ret + num(S.freight) - num(S.discount);
-    return { sales: sales, ret: ret, sub: sales - ret, total: total, bal: total - num(S.advance) };
+    var sub = sales - ret, dpPct = sub > 0 ? pct(S.discp) : 0, dpAmt = sub * dpPct / 100;
+    var total = sub - dpAmt + num(S.freight) - num(S.discount);
+    return { sales: sales, ret: ret, sub: sub, dpPct: dpPct, dpAmt: dpAmt, total: total, bal: total - num(S.advance) };
   }
 
   function init() {
@@ -49,10 +52,10 @@
       '<section class="card"><h2>Items</h2><div id="items" style="display:flex;flex-direction:column;gap:10px"></div><div style="margin-top:10px"><button class="btn" id="bAdd">+ Add item</button></div>' +
       '<p class="note" style="margin-top:8px">Qty × Rate gives the price. If Rate is empty, Unit Price is used. Choose Return for returned goods: they are deducted from the total, and the quotation shows a refund if the client is owed money.</p>' +
       '<datalist id="dl_p"></datalist><datalist id="dl_u"><option>Sheet</option><option>Pcs</option><option>Set</option><option>Meter</option><option>Roll</option><option>Box</option><option>Delivered</option><option>Return</option></datalist></section>' +
-      '<section class="card"><h2>Charges and payments</h2><div class="g2"><label class="field">Freight (PKR)<input id="f_freight" inputmode="decimal"></label><label class="field">Discount (PKR)<input id="f_discount" inputmode="decimal"></label>' +
-      '<label class="field w">Advance payment received (PKR)<input id="f_advance" inputmode="decimal"></label></div>' +
+      '<section class="card"><h2>Charges and payments</h2><div class="g2"><label class="field">Freight (PKR)<input id="f_freight" inputmode="decimal"></label><label class="field">Discount on total (%)<input id="f_discp" inputmode="decimal" placeholder="e.g. 5"></label>' +
+      '<label class="field">Additional discount (PKR)<input id="f_discount" inputmode="decimal"></label><label class="field">Advance payment received (PKR)<input id="f_advance" inputmode="decimal"></label></div><p class="note" style="margin:8px 0 0">Item discounts are set per item (Disc. %). The total discount % is taken off the items subtotal automatically; the PKR discount is taken off in addition.</p>' +
       '<div style="margin-top:12px"><div class="sum"><span>Sales subtotal</span><span id="t_sub"></span></div><div class="sum" id="r_ret" hidden><span>Less: returns</span><span id="t_ret"></span></div>' +
-      '<div class="sum big"><span>Total amount</span><span id="t_total"></span></div><div class="sum"><span id="t_ballab">Balance payable</span><span id="t_bal"></span></div></div></section>' +
+      '<div class="sum" id="r_dp" hidden><span id="t_dplab">Less: discount</span><span id="t_dp"></span></div><div class="sum big"><span>Total amount</span><span id="t_total"></span></div><div class="sum"><span id="t_ballab">Balance payable</span><span id="t_bal"></span></div></div></section>' +
       '<section class="card"><h2>Terms and conditions</h2><textarea id="f_terms" rows="8" class="inp" style="width:100%"></textarea><p class="note" style="margin-top:8px"><button class="btn sm" id="bTermsReset">Restore standard terms</button></p></section>' +
       '</div><div class="prevwrap"><div class="sheet" id="sheet"></div></div></div>' +
       '<div id="q-list" hidden></div>';
@@ -68,6 +71,7 @@
         '<label class="n">Qty<input data-f="q" inputmode="decimal" value="' + esc(it.q) + '"></label>' +
         '<label class="l">Unit price<input data-f="l" inputmode="decimal" value="' + esc(it.l) + '"></label>' +
         '<label class="r">Rate<input data-f="r" inputmode="decimal" value="' + esc(it.r) + '"></label>' +
+        '<label class="d">Disc. %<input data-f="d" inputmode="decimal" placeholder="0" value="' + esc(it.d || '') + '"></label>' +
         '<div class="tot">Price<b data-lt>' + fmt(lineTotal(it)) + '</b></div>' +
         '<button class="btn x" data-del="' + k + '">Remove</button></div>';
     }).join('');
@@ -77,11 +81,12 @@
     var t = totals();
     var rows = S.items.map(function (it, k) {
       var l = String(it.l).trim() !== '' ? fmt(num(it.l)) : '', r = String(it.r).trim() !== '' ? fmt(num(it.r)) : '';
-      return '<tr><td>' + (k + 1) + '</td><td class="pn">' + esc(it.p) + (isRet(it) ? ' <b>(RETURN)</b>' : '') + '</td><td>' + esc(it.u) + '</td><td>' + esc(it.q) + '</td><td class="num">' + l + '</td><td class="num">' + r + '</td><td class="num">' + (isRet(it) ? '- ' : '') + fmt(Math.abs(lineTotal(it))) + '</td></tr>';
+      return '<tr><td>' + (k + 1) + '</td><td class="pn">' + esc(it.p) + (isRet(it) ? ' <b>(RETURN)</b>' : '') + (pct(it.d) ? ' <b>(Disc. ' + pc(it.d) + '%)</b>' : '') + '</td><td>' + esc(it.u) + '</td><td>' + esc(it.q) + '</td><td class="num">' + l + '</td><td class="num">' + r + '</td><td class="num">' + (isRet(it) ? '- ' : '') + fmt(Math.abs(lineTotal(it))) + '</td></tr>';
     }).join('');
     function xr(label, val, cls) { return '<tr class="x ' + (cls || '') + '"><td colspan="6" class="lab">' + label + '</td><td class="val">' + val + '</td></tr>'; }
     var ex = '';
     if (t.ret) ex += xr('Sales Total', fmt(t.sales)) + xr('Less: Returns', '- ' + fmt(t.ret));
+    if (t.dpPct) { if (!t.ret) ex += xr('Sub Total', fmt(t.sub)); ex += xr('Discount (' + pc(t.dpPct) + '%)', '- ' + fmt(t.dpAmt)); }
     if (num(S.freight)) ex += xr('Freight', fmt(num(S.freight)));
     if (num(S.discount)) ex += xr('Discount', '- ' + fmt(num(S.discount)));
     ex += xr('Total Amount', fmt(t.total), 'tt');
@@ -98,6 +103,7 @@
     $('t_sub').textContent = 'PKR ' + fmt(t.sales);
     $('r_ret').hidden = !t.ret; $('t_ret').textContent = '- PKR ' + fmt(t.ret);
     $('t_ballab').textContent = t.bal < 0 ? 'Refund payable to client' : 'Balance payable';
+    $('r_dp').hidden = !t.dpPct; $('t_dplab').textContent = 'Less: discount (' + pc(t.dpPct) + '%)'; $('t_dp').textContent = '- PKR ' + fmt(t.dpAmt);
     $('t_total').textContent = 'PKR ' + fmt(t.total);
     $('t_bal').textContent = 'PKR ' + fmt(Math.abs(t.bal));
     fit();
@@ -209,8 +215,8 @@
     $('q-list').addEventListener('change', function (e) { if (e.target.id === 'qfstatus') { filter.status = e.target.value; renderList(); } });
     $('bCopy').onclick = function () {
       var t = totals(), L = ['*Nord Home Quotation*', 'Invoice No. ' + S.no + '  |  Date: ' + dmy(S.date), 'Client: ' + S.client + (S.contact ? ' (' + S.contact + ')' : ''), 'Sales Person: ' + S.sales, ''];
-      S.items.forEach(function (it, k) { if (!it.p && !it.q) return; L.push((k + 1) + '. ' + (isRet(it) ? '[RETURN] ' : '') + it.p + ' - ' + it.q + ' ' + it.u + ' x ' + fmt(num(it.r) || num(it.l)) + ' = PKR ' + (isRet(it) ? '-' : '') + fmt(Math.abs(lineTotal(it)))); });
-      L.push(''); if (num(S.freight)) L.push('Freight: PKR ' + fmt(num(S.freight))); if (num(S.discount)) L.push('Discount: PKR ' + fmt(num(S.discount)));
+      S.items.forEach(function (it, k) { if (!it.p && !it.q) return; L.push((k + 1) + '. ' + (isRet(it) ? '[RETURN] ' : '') + it.p + ' - ' + it.q + ' ' + it.u + ' x ' + fmt(num(it.r) || num(it.l)) + (pct(it.d) ? ' (-' + pc(it.d) + '%)' : '') + ' = PKR ' + (isRet(it) ? '-' : '') + fmt(Math.abs(lineTotal(it)))); });
+      L.push(''); if (t.dpPct) L.push('Discount (' + pc(t.dpPct) + '%): PKR ' + fmt(t.dpAmt)); if (num(S.freight)) L.push('Freight: PKR ' + fmt(num(S.freight))); if (num(S.discount)) L.push('Discount: PKR ' + fmt(num(S.discount)));
       if (t.ret) L.push('Returns deducted: PKR ' + fmt(t.ret)); L.push('*Total: PKR ' + fmt(t.total) + '*'); if (num(S.advance) || t.bal < 0) { L.push('Advance: PKR ' + fmt(num(S.advance))); L.push('*' + (t.bal < 0 ? 'Refund due to client: PKR ' : 'Balance: PKR ') + fmt(Math.abs(t.bal)) + '*'); }
       var txt = L.join('\n');
       function fb() { var ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast('Copied'); } catch (e) { toast('Copy not available'); } ta.remove(); }
@@ -268,19 +274,20 @@ function buildXlsx(logoBytes){
   var first=7,row=first;
   S.items.forEach(function(it,k){
     var hasR=String(it.r).trim()!=='',hasL=String(it.l).trim()!=='';
-    cell('A'+row,k+1,4);cell('B'+row,it.p+(isRet(it)?' (RETURN)':''),5);cell('C'+row,it.u,4);cell('D'+row,String(it.q).trim()===''?'':num(it.q),4);
+    cell('A'+row,k+1,4);cell('B'+row,it.p+(isRet(it)?' (RETURN)':'')+(pct(it.d)?' (Disc. '+pc(it.d)+'%)':''),5);cell('C'+row,it.u,4);cell('D'+row,String(it.q).trim()===''?'':num(it.q),4);
     cell('E'+row,hasL?num(it.l):'',6);cell('F'+row,hasR?num(it.r):'',6);
-    cell('G'+row,lineTotal(it),6,(isRet(it)?'-':'')+'D'+row+'*'+(hasR?'F':'E')+row);
+    cell('G'+row,lineTotal(it),6,(isRet(it)?'-':'')+'D'+row+'*'+(hasR?'F':'E')+row+(pct(it.d)?'*(1-'+pc(it.d)+'/100)':''));
     row++;
   });
   var last=row-1,rng='G'+first+':G'+last;
   function lab(text,val,f,big){cell('A'+row,text,big?9:7);blanks(row,['B','C','D','E','F'],big?9:7);merges.push('A'+row+':F'+row);cell('G'+row,val,big?10:8,f);if(big)heights[row]=22;row++}
   if(t.ret){lab('Sales Total',t.sales,'SUMIF('+rng+',">0")');lab('Less: Returns',-t.ret,'SUMIF('+rng+',"<0")')}
-  var fRow=null,dRow=null;
+  var fRow=null,dRow=null,pRow=null;
+  if(t.dpPct){if(!t.ret)lab('Sub Total',t.sub,'SUM('+rng+')');pRow=row;lab('Discount ('+pc(t.dpPct)+'%)',-t.dpAmt,'-SUM('+rng+')*'+pc(t.dpPct)+'/100')}
   if(num(S.freight)){fRow=row;lab('Freight',num(S.freight))}
   if(num(S.discount)){dRow=row;lab('Discount',-num(S.discount))}
   var tRow=row;
-  var tf='SUM('+rng+')'+(fRow?'+G'+fRow:'')+(dRow?'+G'+dRow:'');
+  var tf='SUM('+rng+')'+(pRow?'+G'+pRow:'')+(fRow?'+G'+fRow:'')+(dRow?'+G'+dRow:'');
   lab('Total Amount',t.total,tf,true);
   if(num(S.advance)||t.bal<0){var aRow=row;lab('Advance Payment',num(S.advance));lab(t.bal<0?'Refund Payable to Client':'Balance Payment',Math.abs(t.bal),(t.bal<0?'-':'')+'(G'+tRow+'-G'+aRow+')',true)}
   row++;
