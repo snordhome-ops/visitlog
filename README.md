@@ -54,6 +54,15 @@ Dealers → four tabs: **Dealers** (list, search, filters, dealer card with hist
 - **Tidy-up tools.** Dealers → the "Tidy up" card filters dealers with no owner, city, type or follow-up date. Use Edit and Save & next to fix them quickly, and "Schedule undated follow-ups" to spread dates over working days.
 - **Long lists.** Dealers and visits show 50 / 100 at a time with a Show more button. If you pass several thousand records, the next step is server-side paging.
 
+## Dealers: new layout (version 4)
+
+**Run the latest `supabase.sql` once** (adds Outcome and Next step to follow-ups). Then redeploy.
+
+- **Dealer list:** one row per dealer with stage, follow-up chip (overdue / today / date), samples, business, and Call, WhatsApp, Log and Edit buttons. Numbers beginning with 03 open WhatsApp with the 92 country code.
+- **Dealer card:** four summary tiles (next follow-up, last contact, samples, business) and tabs: Follow-ups, Samples, Business, Details.
+- **Follow-up form:** what happened (Call, WhatsApp, Visit, Sample, Order, Note), outcome (Interested, Needs samples, Quote requested, Will order, Ordered, No response, Not interested), note, next step, next date. Choosing an outcome suggests the next date; quick buttons set it too.
+- **Follow-ups queue:** cards grouped Overdue / Today / Next 7 days / Later / No date, with filter chips, the last outcome and note, the planned next step, and a quick Log window.
+
 ## Discounts in quotations
 
 Each item has a **Disc. %** (taken off that line, shown as "(Disc. 10%)" on the sheet). Under Charges, **Discount on total (%)** is taken off the items subtotal automatically, and **Additional discount (PKR)** is taken off after that. Order: items (with their discounts) − returns − total discount % − additional PKR discount + freight = total. The same maths is used in the editor, printed sheet, Excel download (live formulas), copied text, saved total and PDF import. Older quotations are unchanged.

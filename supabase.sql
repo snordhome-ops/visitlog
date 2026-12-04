@@ -112,3 +112,9 @@ alter table public.sample_stock enable row level security;
 
 -- private bucket for delivery photos / receipts
 insert into storage.buckets (id, name, public) values ('attachments', 'attachments', false) on conflict (id) do nothing;
+
+-- ---------------------------------------------------------------
+-- Version 4 additions: follow-up outcome and next step (safe to run again)
+-- ---------------------------------------------------------------
+alter table public.dealer_activity add column if not exists outcome   text not null default '';
+alter table public.dealer_activity add column if not exists next_step text not null default '';

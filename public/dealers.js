@@ -7,13 +7,24 @@
   var LADDER = ['Lead', 'Contacted', 'Samples to be sent', 'Samples delivered', 'Active dealer'];
   var STAGE_G = { 'Lead': 'visit', 'Contacted': 'followup', 'Samples to be sent': 'sample', 'Samples delivered': 'quote', 'Active dealer': 'sale', 'Inactive': 'closed' };
   var TYPES = ['Architect / designer', 'Kitchen maker', 'Furniture / joinery', 'Carpenter / KDW', 'Hardware shop', 'Developer', 'Showroom / display', 'Other'];
-  var KINDS = ['Follow-up', 'Call', 'WhatsApp', 'Visit', 'Sample', 'Order', 'Note'];
+  var KINDS = ['Call', 'WhatsApp', 'Visit', 'Sample', 'Order', 'Note'];
+  var OUTC = [['Interested', 3, 'good'], ['Needs samples', 2, 'info'], ['Quote requested', 2, 'info'], ['Will order', 3, 'good'], ['Ordered', 14, 'good'], ['No response', 2, 'warn'], ['Not interested', null, 'bad']];
   var DKINDS = ['Full set', 'Partial', 'Update (new samples)'];
   var DSTAT = ['To be sent', 'Sent', 'Delivered', 'Returned'];
   var METHODS = ['By hand', 'Courier', 'Delivered at warehouse', 'Collected by dealer'];
-  var ST = { tab: 'list', f: { q: '', type: '', stage: '', owner: '', flag: '' }, sort: 'name', limit: 50, mode: '', id: null, editDisp: null, prefill: null, order: [], queue: [], uploading: false };
+  var ST = { tab: 'list', f: { q: '', type: '', stage: '', owner: '', flag: '' }, sort: 'name', dtab: 'fu', qf: '', limit: 50, mode: '', id: null, editDisp: null, prefill: null, order: [], queue: [], uploading: false };
 
   function stagePill(s) { return '<span class="pill g-' + (STAGE_G[s] || 'visit') + '">' + e(s || 'Lead') + '</span>'; }
+  function phoneOf(x) { var m = /(\+?\d[\d\s\-()]{8,}\d)/.exec(String(x || '')); return m ? m[1].replace(/[^\d+]/g, '') : ''; }
+  function callBtns(phone) {
+    var n = phoneOf(phone), w = n.replace(/^\+/, ''); if (!n) return '';
+    if (w.charAt(0) === '0') w = '92' + w.slice(1);
+    return '<a class="btn sm" href="tel:' + e(n) + '">Call</a> ' + (w.length >= 11 ? '<a class="btn sm" href="https://wa.me/' + e(w) + '" target="_blank" rel="noopener">WhatsApp</a> ' : '');
+  }
+  function chip(t, c) { return '<span class="chip' + (c ? ' ' + c : '') + '">' + e(t) + '</span>'; }
+  function outChip(o) { if (!o) return ''; var f = OUTC.filter(function (x) { return x[0] === o; })[0]; return chip(o, f ? f[2] : ''); }
+  function fuChip(date) { var t = T(); if (!date) return chip('No date'); if (date < t) return chip(NH.diffDays(date, t) + 'd overdue', 'bad'); if (date === t) return chip('Today', 'warn'); return chip(dd(date), date <= NH.addDays(t, 7) ? 'info' : ''); }
+  function ago(date) { if (!date) return ''; var n = NH.diffDays(date, T()); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n + ' days ago'; }
   function codes(s) { return String(s || '').split(/[\s,;]+/).map(function (x) { return x.trim(); }).filter(Boolean); }
   function dd(s) { return s ? NH.dShort(s) : '–'; }
   function T() { return NH.today(); }
@@ -81,12 +92,12 @@
     var items = [];
     S.dealers.forEach(function (d) {
       if (d.stage === 'Inactive') return; var v = DV[d.id];
-      var note = v.A[0] && v.A[0].note ? v.A[0].note.replace(/^Imported from sheet:? ?/, '') : d.notes;
-      items.push({ kind: 'dealer', id: d.id, date: d.next_follow || '', title: d.name, sub: [d.owners, d.phone].filter(Boolean).join(' · '), owner: d.owners, last: v.last, note: note });
+      var a0 = v.A[0] || {}, note = a0.note ? a0.note.replace(/^Imported from sheet:? ?/, '') : d.notes;
+      items.push({ kind: 'dealer', id: d.id, date: d.next_follow || '', title: d.name, sub: [d.type, d.city, d.owners].filter(Boolean).join(' · '), owner: d.owners, last: v.last, note: note, out: a0.outcome || '', step: a0.next_step || '', phone: d.phone, stage: d.stage });
     });
     (S.quotes || []).forEach(function (q) {
       if (q.status !== 'Open') return;
-      items.push({ kind: 'quote', id: q.no, date: q.follow || '', title: 'Quote #' + q.no + ' · ' + (q.client || '—'), sub: 'PKR ' + NH.fmt(q.total) + (q.sales ? ' · ' + q.sales : ''), owner: q.sales, last: q.date, note: 'Quotation sent ' + dd(q.date) + ', not won or lost yet' });
+      items.push({ kind: 'quote', id: q.no, date: q.follow || '', title: 'Quote #' + q.no + ' · ' + (q.client || '—'), sub: 'PKR ' + NH.fmt(q.total) + (q.sales ? ' · ' + q.sales : ''), owner: q.sales, last: q.date, note: 'Quotation sent ' + dd(q.date) + ', not won or lost yet', out: '', step: '', phone: q.contact });
     });
     return items;
   }
@@ -163,16 +174,17 @@
     function opt(a, v) { return a.map(function (x) { return '<option' + (x === v ? ' selected' : '') + '>' + e(x) + '</option>'; }).join(''); }
     h += '<div class="row" style="margin-bottom:12px"><input class="inp" id="dq" type="search" placeholder="Search dealers…" value="' + e(f.q) + '" style="min-width:200px;flex:1"><select class="sel" id="dtype"><option value="">All types</option>' + opt(TYPES, f.type) + '</select><select class="sel" id="dstage"><option value="">All stages</option>' + opt(STAGES, f.stage) + '</select><select class="sel" id="down"><option value="">All owners</option>' + opt(ownerList(), f.owner) + '</select><select class="sel" id="dflag"><option value="">Everything</option>' + Object.keys(FL).map(function (k) { return '<option value="' + k + '"' + (f.flag === k ? ' selected' : '') + '>' + FL[k] + '</option>'; }).join('') + '</select><select class="sel" id="dsort" aria-label="Sort">' + [['name', 'Sort: name'], ['next', 'Sort: next follow-up'], ['value', 'Sort: quote value'], ['order', 'Sort: last order (quiet first)']].map(function (x) { return '<option value="' + x[0] + '"' + (ST.sort === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></div>';
     if (!list.length) return h + '<div class="card empty">No dealers match these filters.</div>';
-    h += '<div class="tw"><table><thead><tr><th>Dealer</th><th>City</th><th>Owner</th><th>Stage</th><th>Last contact</th><th>Next follow-up</th><th>Samples</th><th>Business</th>' + (ed ? '<th></th>' : '') + '</tr></thead><tbody>';
+    h += '<div class="rows"><div class="dh-row"><div>Dealer</div><div>Stage</div><div>Follow-up</div><div>Samples</div><div>Business</div><div></div></div>';
     list.slice(0, ST.limit).forEach(function (d) {
-      var v = DV[d.id], nf = d.next_follow ? '<span' + (v.overdue ? ' style="color:var(--bad);font-weight:600"' : '') + '>' + e(dd(d.next_follow)) + (v.overdue ? ' · ' + (NH.diffDays(d.next_follow, t)) + 'd late' : v.today ? ' · today' : '') + '</span>' : '<span class="muted">not set</span>';
-      var sm = v.pending.length ? '<span class="pill g-sample">To send</span> ' : '';
-      sm += v.any ? (v.full ? '<b>' + v.count + '</b>' : '<b>' + v.count + '</b> <span class="muted">partial</span>') : '<span class="muted">none</span>';
-      if (v.missing.length) sm += ' <span class="pill g-followup" title="' + e(v.missing.join(', ')) + '">' + v.missing.length + ' to update</span>';
-      var biz = v.lk.quotes.length || v.lk.visits.length ? '<div>' + (v.qv ? 'PKR ' + short(v.qv) : '–') + ' <span class="muted">· ' + v.lk.quotes.length + ' quote' + (v.lk.quotes.length === 1 ? '' : 's') + '</span></div><div class="muted">' + (v.lastOrder ? 'last order ' + e(dd(v.lastOrder)) : v.any ? 'no order yet' : '') + '</div>' : (v.any ? '<span class="muted">no order yet</span>' : '<span class="muted">–</span>');
-      h += '<tr data-dx="open" data-id="' + e(d.id) + '" style="cursor:pointer"><td><b>' + e(d.name) + '</b><div class="muted">' + e([d.type, d.phone].filter(Boolean).join(' · ')) + '</div></td><td>' + e(d.city) + '</td><td>' + e(d.owners) + '</td><td>' + stagePill(d.stage) + '</td><td class="num">' + e(dd(v.last)) + '</td><td class="num">' + nf + '</td><td>' + sm + '</td><td>' + biz + '</td>' + (ed ? '<td><button class="btn sm" data-dx="editdealer" data-id="' + e(d.id) + '">Edit</button></td>' : '') + '</tr>';
+      var v = DV[d.id], cls = v.overdue ? ' late' : v.today ? ' today' : '';
+      var sm = v.pending.length ? chip('To send', 'info') + ' ' : '';
+      sm += v.any ? '<b>' + v.count + '</b> <span class="muted">' + (v.full ? 'samples' : 'partial') + '</span>' : '<span class="muted">No samples</span>';
+      if (v.missing.length) sm += ' ' + chip(v.missing.length + ' to update', 'warn');
+      var biz = v.lk.quotes.length ? '<b>PKR ' + short(v.qv) + '</b> <span class="muted">· ' + v.lk.quotes.length + ' quote' + (v.lk.quotes.length === 1 ? '' : 's') + '</span>' : '<span class="muted">No quotes</span>';
+      biz += '<div class="muted">' + (v.lastOrder ? 'Last order ' + e(dd(v.lastOrder)) : v.any ? 'No order yet' : '') + '</div>';
+      h += '<div class="dr' + cls + '" data-dx="open" data-id="' + e(d.id) + '"><div class="dr-main"><b>' + e(d.name) + '</b><div class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</div></div><div class="dr-stage">' + stagePill(d.stage) + '</div><div class="dr-fu">' + fuChip(d.next_follow) + '<div class="muted">' + (v.last ? 'Last: ' + e(ago(v.last)) : 'Never contacted') + '</div></div><div class="dr-sm">' + sm + '</div><div class="dr-biz">' + biz + '</div><div class="dr-act">' + callBtns(d.phone) + (ed ? '<button class="btn sm primary" data-dx="log" data-id="' + e(d.id) + '">Log</button> <button class="btn sm" data-dx="editdealer" data-id="' + e(d.id) + '">Edit</button>' : '') + '</div></div>';
     });
-    h += '</tbody></table></div>';
+    h += '</div>';
     if (list.length > ST.limit) h += '<div class="row" style="margin-top:10px"><button class="btn" data-dx="more">Show 50 more</button><span class="note">Showing ' + ST.limit + ' of ' + list.length + ' dealers.</span></div>';
     else h += '<p class="note" style="margin-top:8px">' + list.length + ' of ' + S.dealers.length + ' dealers. Click a dealer to log a follow-up, see samples, visits and quotations.</p>';
     return h;
@@ -186,21 +198,21 @@
     function by(a, b) { return a.date < b.date ? -1 : 1; }
     g.o.sort(by); g.t.sort(by); g.w.sort(by); g.l.sort(by);
     g.n.sort(function (a, b) { return (a.last || '') < (b.last || '') ? -1 : 1; });
-    var h = '<div class="row" style="margin-bottom:12px"><select class="sel" id="down"><option value="">All owners</option>' + ownerList().map(function (x) { return '<option' + (x === f.owner ? ' selected' : '') + '>' + e(x) + '</option>'; }).join('') + '</select>' + (ed && (g.n.length) ? '<button class="btn sm" data-dx="sched">Schedule undated…</button>' : '') + '<span class="note">Dealers and open quotations share this queue. Logging a follow-up (or setting a date) moves the item to the right group.</span></div>';
-    function grp(title, arr, bad) {
-      if (!arr.length) return '';
-      var s = '<div class="card" style="margin-bottom:14px"><h2' + (bad ? ' style="color:var(--bad)"' : '') + '>' + title + ' <span class="muted">(' + arr.length + ')</span></h2><div class="tw"><table><tbody>';
-      arr.forEach(function (it) {
-        var od = it.date && it.date < t, when = it.date ? (od ? NH.diffDays(it.date, t) + ' days late' : it.date === t ? 'Today' : NH.dDay(it.date)) : (it.last ? (it.kind === 'quote' ? 'Quoted ' : 'Last contact ') + dd(it.last) : 'Never contacted');
-        var b = '';
-        if (it.kind === 'dealer') b = (ed ? '<button class="btn sm primary" data-dx="log" data-id="' + e(it.id) + '">Log follow-up</button> <button class="btn sm" data-dx="nf" data-id="' + e(it.id) + '" data-n="7" title="Push the next follow-up to a week from today">+1 week</button> ' : '') + '<button class="btn sm" data-dx="open" data-id="' + e(it.id) + '">Open</button>';
-        else b = (ed ? '<button class="btn sm" data-dx="qnf" data-id="' + e(it.id) + '" data-n="7">+1 week</button> <button class="btn sm" data-dx="qset" data-id="' + e(it.id) + '" data-s="Won">Won</button> <button class="btn sm" data-dx="qset" data-id="' + e(it.id) + '" data-s="Lost">Lost</button> ' : '') + '<button class="btn sm primary" data-dx="qopen" data-id="' + e(it.id) + '">Open quote</button>';
-        s += '<tr><td style="width:34%">' + (it.kind === 'quote' ? '<span class="pill g-quote" style="margin-right:6px">Quote</span>' : '') + '<b>' + e(it.title) + '</b><div class="muted">' + e(it.sub) + '</div></td><td class="num" style="white-space:nowrap' + (od ? ';color:var(--bad);font-weight:600' : '') + '">' + e(when) + '</td><td class="rem">' + e(String(it.note || '').slice(0, 140)) + '</td><td style="white-space:nowrap;text-align:right">' + b + '</td></tr>';
-      });
-      return s + '</tbody></table></div></div>';
+    var P = [['o', 'Overdue', 'bad'], ['t', 'Today', 'warn'], ['w', 'Next 7 days', 'info'], ['l', 'Later', ''], ['n', 'No date set', '']];
+    var h = '<div class="row" style="margin-bottom:12px"><select class="sel" id="down"><option value="">All owners</option>' + ownerList().map(function (x) { return '<option' + (x === f.owner ? ' selected' : '') + '>' + e(x) + '</option>'; }).join('') + '</select><div class="chips" style="margin:0"><button class="cp' + (!ST.qf ? ' on' : '') + '" data-dx="qf" data-id="">All</button>' + P.map(function (x) { return '<button class="cp' + (ST.qf === x[0] ? ' on' : '') + '" data-dx="qf" data-id="' + x[0] + '">' + x[1] + ' · ' + g[x[0]].length + '</button>'; }).join('') + '</div>' + (ed && g.n.length ? '<button class="btn sm" data-dx="sched">Schedule undated…</button>' : '') + '</div>';
+    function card(it) {
+      var od = it.date && it.date < t, cls = od ? ' late' : it.date === t ? ' today' : '', b = callBtns(it.phone);
+      if (it.kind === 'dealer') b += (ed ? '<button class="btn sm primary" data-dx="log" data-id="' + e(it.id) + '">Log</button> <button class="btn sm" data-dx="nf" data-id="' + e(it.id) + '" data-n="7" title="Move the next follow-up to a week from today">+1 week</button> ' : '');
+      else b += (ed ? '<button class="btn sm" data-dx="qnf" data-id="' + e(it.id) + '" data-n="7">+1 week</button> <button class="btn sm" data-dx="qset" data-id="' + e(it.id) + '" data-s="Won">Won</button> <button class="btn sm" data-dx="qset" data-id="' + e(it.id) + '" data-s="Lost">Lost</button> ' : '') + '<button class="btn sm primary" data-dx="qopen" data-id="' + e(it.id) + '">Open quote</button>';
+      var main = (it.kind === 'quote' ? '<span class="pill g-quote" style="margin-right:6px">Quote</span>' : '') + '<b>' + e(it.title) + '</b><div class="muted">' + e(it.sub) + '</div>';
+      return '<div class="fr' + cls + '"><div class="fr-main"' + (it.kind === 'dealer' ? ' data-dx="open" data-id="' + e(it.id) + '" style="cursor:pointer"' : '') + '>' + main + '</div><div class="fr-due">' + fuChip(it.date) + '<div class="muted">' + (it.last ? (it.kind === 'quote' ? 'Quoted ' : 'Last: ') + e(ago(it.last)) : 'Never contacted') + '</div></div><div class="fr-note">' + (it.out ? outChip(it.out) + ' ' : '') + e(String(it.note || '').slice(0, 130)) + (it.step ? '<div class="step">Next: ' + e(it.step) + '</div>' : '') + '</div><div class="fr-act">' + b + '</div></div>';
     }
-    h += grp('Overdue', g.o, 1) + grp('Due today', g.t) + grp('Next 7 days', g.w) + grp('Later', g.l) + grp('No follow-up date set', g.n);
-    if (!g.o.length && !g.t.length && !g.w.length && !g.l.length && !g.n.length) h += '<div class="card empty">Nothing to follow up.</div>';
+    var any = false;
+    P.forEach(function (x) {
+      if (ST.qf && ST.qf !== x[0] || !g[x[0]].length) return; any = true;
+      h += '<h3 class="gh' + (x[2] ? ' ' + x[2] : '') + '">' + x[1] + ' <span class="muted">(' + g[x[0]].length + ')</span></h3><div class="rows">' + g[x[0]].map(card).join('') + '</div>';
+    });
+    if (!any) h += '<div class="card empty">Nothing here. ' + (ST.qf ? 'Pick “All” to see every group.' : 'No follow-ups pending.') + '</div>';
     return h;
   }
   function dispRow(p, o) {
@@ -275,37 +287,59 @@
     if (vs.length) h += '<div class="tw"><table><tbody>' + vs.map(function (x) { return '<tr><td class="num">' + e(dd(x.date)) + '</td><td><b>' + e(x.client) + '</b><div class="muted">' + e(x.salesperson || '') + '</div></td><td><span class="pill g-' + NHS.group(x.status) + '">' + e(x.status) + '</span></td><td class="rem">' + e(String(x.remarks || x.interest || '').slice(0, 90)) + '</td></tr>'; }).join('') + '</tbody></table></div>';
     return h;
   }
-  function detail(id, focusLog) {
-    var d = dealer(id); if (!d) { close(); return; }
-    ST.mode = 'detail'; ST.id = id; var v = DV[id] || derive()[id], ed = NH.canEdit(), t = T();
-    var nf = d.next_follow ? e(NH.dDay(d.next_follow)) + (v.overdue ? ' <b style="color:var(--bad)">· ' + NH.diffDays(d.next_follow, t) + ' days overdue</b>' : v.today ? ' <b>· today</b>' : '') : '<span class="muted">not set</span>';
-    var fut = d.next_follow && d.next_follow > t ? d.next_follow : '';
-    var h = head(e(d.name) + ' ' + stagePill(d.stage) + (ed ? ' <button type="button" class="btn sm" data-dx="editdealer" data-id="' + e(id) + '" style="margin-left:8px">Edit dealer</button>' : '')) + '<div class="db">';
-    h += '<div class="form" style="margin-bottom:12px">' + [['Type', d.type], ['City', d.city], ['Owner', d.owners], ['Contact person', d.contact], ['Phone', d.phone], ['Address', d.address]].map(function (x) { return '<div><div class="note">' + x[0] + '</div><div>' + (x[1] ? e(x[1]) : '<span class="muted">–</span>') + '</div></div>'; }).join('') + (d.notes ? '<div class="full"><div class="note">Notes</div><div>' + e(d.notes) + '</div></div>' : '') + '</div>';
-    h += '<div class="row" style="margin-bottom:6px"><span>Next follow-up: ' + nf + '</span>' + (ed ? '<button class="btn sm" data-dx="nf" data-id="' + e(id) + '" data-n="3">+3 days</button><button class="btn sm" data-dx="nf" data-id="' + e(id) + '" data-n="7">+1 week</button><button class="btn sm" data-dx="nf" data-id="' + e(id) + '" data-n="14">+2 weeks</button><button class="btn sm" data-dx="nf" data-id="' + e(id) + '" data-n="0">Clear</button><button class="btn sm" data-dx="editdealer" data-id="' + e(id) + '">Edit dealer</button>' : '') + '</div>';
-    if (ed) h += '<h3 style="margin:18px 0 8px;font-size:14px">Log a follow-up</h3><form id="dlog" class="form" autocomplete="off"><label class="field">Date<input type="date" id="l-date" value="' + t + '" required></label><label class="field">What happened<select id="l-kind">' + opt(KINDS, 'Follow-up') + '</select></label><label class="field">By<input id="l-by" list="dl-own" value="' + e((v.d.owners || '').split(',')[0].trim()) + '"></label><label class="field">Next follow-up on<input type="date" id="l-next" value="' + fut + '"></label><label class="field full">Note<textarea id="l-note" placeholder="What was said, what he needs, what we promised…"></textarea></label><datalist id="dl-own">' + ownerList().map(function (o) { return '<option value="' + e(o) + '">'; }).join('') + '</datalist><div class="full row"><button class="btn primary" type="submit">Save follow-up</button><button type="button" class="btn sm" data-dx="lnext" data-n="3">Next: 3 days</button><button type="button" class="btn sm" data-dx="lnext" data-n="7">1 week</button><button type="button" class="btn sm" data-dx="lnext" data-n="14">2 weeks</button><span class="note">Leave “Next follow-up” empty if nothing is pending.</span></div></form>';
-    // samples
-    h += perfBlock(v);
-    h += '<h3 style="margin:20px 0 8px;font-size:14px">Samples</h3><div class="row" style="margin-bottom:8px"><span>' + (v.any ? '<b>' + v.count + '</b> samples' + (v.full ? ' (full set)' : ' (partial set, codes not fully recorded)') : 'No samples delivered yet') + '</span>' + (ed ? '<button class="btn sm" data-dx="newdisp" data-id="' + e(id) + '">+ New dispatch</button>' : '') + '</div>';
-    if (v.missing.length) h += '<div class="msg" style="background:var(--warn-soft);color:var(--warn);margin-bottom:8px">Missing ' + v.missing.length + ' active sample' + (v.missing.length > 1 ? 's' : '') + ': <b class="mono">' + e(v.missing.join(', ')) + '</b>' + (ed ? ' <button class="btn sm" data-dx="mkupd" data-id="' + e(id) + '">Create update dispatch</button>' : '') + '</div>';
-    h += v.P.length ? '<div class="tw"><table><thead><tr><th>Date</th><th>Type</th><th>Status</th><th>Qty</th><th>Codes / details</th><th></th></tr></thead><tbody>' + v.P.map(function (p) { return dispRow(p); }).join('') + '</tbody></table></div>' : '<p class="note">No dispatches recorded.</p>';
-    h += '<h3 style="margin:20px 0 8px;font-size:14px">History</h3>' + (v.A.length ? '<ul class="tl">' + v.A.map(function (a) { return '<li><b>' + e(dd(a.date)) + '</b> · ' + e(a.kind) + (a.by_person ? ' · ' + e(a.by_person) : '') + (a.note ? '<div>' + e(a.note) + '</div>' : '') + (ed ? ' <button class="btn sm danger" data-dx="adel" data-id="' + e(a.id) + '" aria-label="Delete entry">✕</button>' : '') + '</li>'; }).join('') + '</ul>' : '<p class="note">No follow-ups logged yet.</p>');
-    if (ed) h += '<div class="row" style="margin-top:14px;justify-content:space-between"><span></span><button class="btn sm danger" data-dx="deldealer" data-id="' + e(id) + '">Delete dealer</button></div>';
-    open(h + '</div>');
-    if (focusLog && $('l-note')) $('l-note').focus();
+  function picker(id, list, cur) {
+    return '<input type="hidden" id="' + id + '" value="' + e(cur) + '"><div class="chips">' + list.map(function (x) { return '<button type="button" class="cp' + (x === cur ? ' on' : '') + '" data-dx="pick" data-k="' + id + '" data-v="' + e(x) + '">' + e(x) + '</button>'; }).join('') + '</div>';
   }
-
+  function logForm(d, v) {
+    var t = T(), fut = d.next_follow && d.next_follow > t ? d.next_follow : '';
+    return '<form id="dlog" autocomplete="off"><div class="lf-l">What happened</div>' + picker('l-kind', KINDS, 'Call') + '<div class="lf-l">Outcome</div>' + picker('l-out', OUTC.map(function (x) { return x[0]; }), '') +
+      '<label class="field">Note<textarea id="l-note" placeholder="What was said, what he needs, what we promised…"></textarea></label>' +
+      '<div class="lf-l" style="margin-top:12px">Next follow-up</div><div class="row" style="margin:4px 0 8px"><input type="date" class="inp" id="l-next" value="' + fut + '" style="width:auto"><button type="button" class="btn sm" data-dx="lnext" data-n="1">Tomorrow</button><button type="button" class="btn sm" data-dx="lnext" data-n="3">3 days</button><button type="button" class="btn sm" data-dx="lnext" data-n="7">1 week</button><button type="button" class="btn sm" data-dx="lnext" data-n="14">2 weeks</button><button type="button" class="btn sm" data-dx="lnext" data-n="30">1 month</button><button type="button" class="btn sm" data-dx="lnext" data-n="0">None needed</button></div>' +
+      '<label class="field"><span>Next step <span class="muted">(what to do next time)</span></span><input id="l-step" placeholder="e.g. Send price list, bring the new samples"></label>' +
+      '<div class="form" style="margin-top:10px"><label class="field">Date of contact<input type="date" id="l-date" value="' + t + '" required></label><label class="field">By<input id="l-by" list="dl-own" value="' + e((d.owners || '').split(',')[0].trim()) + '"></label></div><datalist id="dl-own">' + ownerList().map(function (o) { return '<option value="' + e(o) + '">'; }).join('') + '</datalist>' +
+      '<div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Save follow-up</button><span class="note">Picking an outcome suggests the next date. You can change it.</span></div></form>';
+  }
+  function quickLog(id) {
+    var d = dealer(id); if (!d) return; DV = derive(); var v = DV[id], a0 = v.A[0];
+    ST.mode = 'qlog'; ST.id = id;
+    open(head('Log follow-up · ' + e(d.name)) + '<div class="db"><div class="ctx"><div class="row">' + callBtns(d.phone) + stagePill(d.stage) + '<span class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</span></div><div style="margin-top:6px">' + (v.last ? 'Last contact <b>' + e(ago(v.last)) + '</b>' + (a0 ? ' · ' + outChip(a0.outcome) + ' ' + e(String(a0.note || '').replace(/^Imported from sheet:? ?/, '').slice(0, 140)) : '') : 'Not contacted yet') + (a0 && a0.next_step ? '<div class="step">Planned: ' + e(a0.next_step) + '</div>' : '') + '</div>' + (v.pending.length ? '<div class="muted" style="margin-top:4px">Samples waiting to be sent</div>' : '') + '</div>' + logForm(d, v) + '</div>');
+    $('l-note').focus();
+  }
+  function detail(id, tab) {
+    var d = dealer(id); if (!d) { close(); return; }
+    if (tab) ST.dtab = tab; ST.mode = 'detail'; ST.id = id; DV = derive(); var v = DV[id], ed = NH.canEdit(), t = T(), a0 = v.A[0];
+    var h = head(e(d.name) + ' ' + stagePill(d.stage)) + '<div class="db"><div class="row" style="margin-bottom:4px">' + callBtns(d.phone) + (ed ? '<button class="btn sm primary" data-dx="dtab" data-id="fu" data-focus="1">Log follow-up</button><button class="btn sm" data-dx="newdisp" data-id="' + e(id) + '">New dispatch</button><button class="btn sm" data-dx="editdealer" data-id="' + e(id) + '">Edit dealer</button>' : '') + '<span class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</span></div>';
+    h += '<div class="tiles"><div class="tile"><div class="l">Next follow-up</div><div class="v">' + fuChip(d.next_follow) + '</div>' + (d.next_follow ? '<div class="muted">' + e(NH.dDay(d.next_follow)) + '</div>' : '') + (ed ? '<div class="row" style="gap:4px;margin-top:6px"><button class="btn sm" data-dx="nf" data-id="' + e(id) + '" data-n="3">+3d</button><button class="btn sm" data-dx="nf" data-id="' + e(id) + '" data-n="7">+1w</button><button class="btn sm" data-dx="nf" data-id="' + e(id) + '" data-n="0">Clear</button></div>' : '') + '</div>' +
+      '<div class="tile"><div class="l">Last contact</div><div class="v">' + (v.last ? e(ago(v.last)) : 'Never') + '</div><div class="muted">' + (a0 ? outChip(a0.outcome) + ' ' + e(a0.kind) : '') + '</div></div>' +
+      '<div class="tile"><div class="l">Samples</div><div class="v">' + (v.any ? v.count + (v.full ? '' : ' (partial)') : 'None') + '</div><div class="muted">' + (v.pending.length ? chip('To send', 'info') + ' ' : '') + (v.missing.length ? chip(v.missing.length + ' to update', 'warn') : v.any ? 'Up to date' : '') + '</div></div>' +
+      '<div class="tile"><div class="l">Business</div><div class="v">' + (v.qv ? 'PKR ' + short(v.qv) : '–') + '</div><div class="muted">' + v.lk.quotes.length + ' quotes · ' + (v.lastOrder ? 'last order ' + e(dd(v.lastOrder)) : 'no order yet') + '</div></div></div>';
+    h += '<div class="tabs">' + [['fu', 'Follow-ups (' + v.A.length + ')'], ['samples', 'Samples' + (v.pending.length ? ' •' : '')], ['biz', 'Business'], ['det', 'Details']].map(function (x) { return '<button type="button" data-dx="dtab" data-id="' + x[0] + '" class="' + (ST.dtab === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>';
+    if (ST.dtab === 'samples') {
+      h += '<div class="row" style="margin-bottom:8px"><span>' + (v.any ? '<b>' + v.count + '</b> samples' + (v.full ? ' (full set)' : ' (partial set, codes not fully recorded)') : 'No samples delivered yet') + '</span>' + (ed ? '<button class="btn sm" data-dx="newdisp" data-id="' + e(id) + '">+ New dispatch</button>' : '') + '</div>';
+      if (v.missing.length) h += '<div class="msg" style="background:var(--warn-soft);color:var(--warn);margin-bottom:8px">Missing ' + v.missing.length + ' active sample' + (v.missing.length > 1 ? 's' : '') + ': <b class="mono">' + e(v.missing.join(', ')) + '</b>' + (ed ? ' <button class="btn sm" data-dx="mkupd" data-id="' + e(id) + '">Create update dispatch</button>' : '') + '</div>';
+      h += v.P.length ? '<div class="tw"><table><thead><tr><th>Date</th><th>Type</th><th>Status</th><th>Qty</th><th>Codes / details</th><th></th></tr></thead><tbody>' + v.P.map(function (p) { return dispRow(p); }).join('') + '</tbody></table></div>' : '<p class="note">No dispatches recorded.</p>';
+    } else if (ST.dtab === 'biz') {
+      h += perfBlock(v);
+    } else if (ST.dtab === 'det') {
+      h += '<div class="form" style="margin-bottom:12px">' + [['Type', d.type], ['City', d.city], ['Owner', d.owners], ['Contact person', d.contact], ['Phone', d.phone], ['Priority', d.priority], ['Address', d.address]].map(function (x) { return '<div><div class="note">' + x[0] + '</div><div>' + (x[1] ? e(x[1]) : '<span class="muted">–</span>') + '</div></div>'; }).join('') + (d.notes ? '<div class="full"><div class="note">Notes</div><div>' + e(d.notes) + '</div></div>' : '') + '</div>' +
+        (ed ? '<label class="field" style="max-width:260px">Stage<select id="dd-stage">' + opt(STAGES, d.stage) + '</select></label><div class="row" style="margin-top:14px;justify-content:space-between"><span></span><button class="btn sm danger" data-dx="deldealer" data-id="' + e(id) + '">Delete dealer</button></div>' : '');
+    } else {
+      if (ed) h += logForm(d, v);
+      h += '<h3 class="gh" style="margin-top:20px">History</h3>' + (v.A.length ? '<ul class="tl">' + v.A.map(function (a) { return '<li><div><b>' + e(dd(a.date)) + '</b> ' + chip(a.kind) + ' ' + outChip(a.outcome) + (a.by_person ? ' <span class="muted">' + e(a.by_person) + '</span>' : '') + (ed ? ' <button class="btn sm danger" data-dx="adel" data-id="' + e(a.id) + '" aria-label="Delete entry">✕</button>' : '') + '</div>' + (a.note ? '<div>' + e(a.note) + '</div>' : '') + (a.next_step ? '<div class="step">Next step: ' + e(a.next_step) + '</div>' : '') + '</li>'; }).join('') + '</ul>' : '<p class="note">No follow-ups logged yet.</p>');
+    }
+    open(h + '</div>');
+  }
   function dealerForm(id) {
     var d = id ? dealer(id) : {}, ed = !!id; ST.mode = 'dform'; ST.id = id || null;
     function inp(k, l, x) { return '<label class="field">' + l + '<input id="df-' + k + '" value="' + e(d[k] || '') + '" ' + (x || '') + '></label>'; }
     var cities = Array.from(new Set(S.dealers.map(function (x) { return x.city; }).filter(Boolean)));
-    open(head(ed ? 'Edit dealer' : 'New dealer') + '<div class="db"><form id="dform" autocomplete="off"><div class="form">' + inp('name', 'Dealer / firm name *', 'required') + '<label class="field">Type<select id="df-type">' + opt(TYPES, d.type || 'Other') + '</select></label>' + inp('contact', 'Contact person') + inp('phone', 'Phone', 'inputmode="tel"') + inp('city', 'City', 'list="dl-city"') + inp('owners', 'Owner (sales person)', 'placeholder="e.g. Kamran, Sajawal"') + '<label class="field">Stage<select id="df-stage">' + opt(STAGES, d.stage || 'Lead') + '</select></label><label class="field">Priority<select id="df-priority">' + opt(['High', 'Normal', 'Low'], d.priority || 'Normal') + '</select></label><label class="field">Next follow-up<input type="date" id="df-next" value="' + e(d.next_follow || '') + '"></label><label class="field full">Address<input id="df-address" value="' + e(d.address || '') + '"></label><label class="field full">Notes<textarea id="df-notes">' + e(d.notes || '') + '</textarea></label></div><datalist id="dl-city">' + cities.map(function (c) { return '<option value="' + e(c) + '">'; }).join('') + '</datalist><div class="row" style="margin-top:16px"><button class="btn primary" type="submit">' + (ed ? 'Save changes' : 'Save dealer') + '</button>' + (ed && ST.queue.indexOf(id) >= 0 && ST.queue.indexOf(id) < ST.queue.length - 1 ? '<button class="btn" type="submit" data-next>Save &amp; next (' + (ST.queue.length - ST.queue.indexOf(id) - 1) + ' left)</button>' : '') + '<button type="button" class="btn" data-dx="' + (ed ? 'open' : 'close') + '" data-id="' + e(id || '') + '">Cancel</button></div></form></div>');
+    open(head(ed ? 'Edit dealer' : 'New dealer') + '<div class="db"><form id="dform" autocomplete="off"><div class="form">' + inp('name', 'Dealer / firm name *', 'required') + '<label class="field">Type<select id="df-type">' + opt(TYPES, d.type || 'Other') + '</select></label>' + inp('contact', 'Contact person') + inp('phone', 'Phone', 'inputmode="tel"') + inp('city', 'City', 'list="dl-city"') + inp('owners', 'Owner (sales person)', 'placeholder="e.g. Kamran, Sajawal"') + '<label class="field">Stage<select id="df-stage">' + opt(STAGES, d.stage || 'Lead') + '</select></label><label class="field">Priority<select id="df-priority">' + opt(['High', 'Normal', 'Low'], d.priority || 'Normal') + '</select></label><label class="field">Next follow-up<input type="date" id="df-next" value="' + e(d.next_follow || '') + '"></label><label class="field full">Address<input id="df-address" value="' + e(d.address || '') + '"></label><label class="field full">Notes<textarea id="df-notes">' + e(d.notes || '') + '</textarea></label></div><datalist id="dl-city">' + cities.map(function (c) { return '<option value="' + e(c) + '">'; }).join('') + '</datalist><div class="row" style="margin-top:16px"><button class="btn primary" type="submit">' + (ed ? 'Save changes' : 'Save dealer') + '</button>' + (ed && ST.queue.indexOf(id) >= 0 && ST.queue.indexOf(id) < ST.queue.length - 1 ? '<button class="btn" type="submit" data-next>Save &amp; next (' + (ST.queue.length - ST.queue.indexOf(id) - 1) + ' left)</button>' : '') + '<button type="button" class="btn" data-dx="' + (ed ? 'dback' : 'close') + '" data-id="' + e(id || '') + '">Cancel</button></div></form></div>');
   }
 
   function dispForm(dealerId, p, pre) {
     ST.mode = 'dpform'; ST.id = dealerId; ST.editDisp = p ? p.id : null; var d = dealer(dealerId); p = p || pre || {};
     function inp(k, l, x, val) { return '<label class="field">' + l + '<input id="dp-' + k + '" value="' + e(val != null ? val : p[k] || '') + '" ' + (x || '') + '></label>'; }
-    open(head((ST.editDisp ? 'Edit dispatch' : 'New dispatch') + ' · ' + e(d ? d.name : '')) + '<div class="db"><form id="dpform" autocomplete="off"><div class="form"><label class="field">Type<select id="dp-kind">' + opt(DKINDS, p.kind || 'Partial') + '</select></label><label class="field">Status<select id="dp-status">' + opt(DSTAT, p.status || 'Delivered') + '</select></label><label class="field">Date<input type="date" id="dp-date" value="' + e(p.date !== undefined ? p.date || '' : T()) + '"></label>' + inp('qty', 'Number of samples', 'type="number" min="0"', p.qty || '') + '<label class="field full">Sample codes<input id="dp-codes" value="' + e(p.codes || '') + '" placeholder="e.g. 2118, 2117, 2120 (leave empty for a full set if codes are not listed)"></label><label class="field">Sent how<input id="dp-method" list="dl-meth" value="' + e(p.method || '') + '"></label>' + inp('by_person', 'Sent by') + '<label class="field">Return due (if lent)<input type="date" id="dp-return" value="' + e(p.return_due || '') + '"></label><div class="field full"><span>Photo or receipt (optional)</span><input type="file" id="dp-file" accept="image/*,application/pdf"><input type="hidden" id="dp-photo" value="' + e(p.photo || '') + '"><span class="note" id="dp-fnote">' + (p.photo ? 'A file is attached. Choose another to replace it.' : 'Take a photo of the signed challan or receipt.') + '</span></div><label class="field full">Notes<textarea id="dp-notes">' + e(p.notes || '') + '</textarea></label></div><datalist id="dl-meth">' + METHODS.map(function (m) { return '<option value="' + e(m) + '">'; }).join('') + '</datalist><div class="row" style="margin-top:16px"><button class="btn primary" type="submit">Save dispatch</button><button type="button" class="btn" data-dx="open" data-id="' + e(dealerId) + '">Cancel</button></div></form></div>');
+    open(head((ST.editDisp ? 'Edit dispatch' : 'New dispatch') + ' · ' + e(d ? d.name : '')) + '<div class="db"><form id="dpform" autocomplete="off"><div class="form"><label class="field">Type<select id="dp-kind">' + opt(DKINDS, p.kind || 'Partial') + '</select></label><label class="field">Status<select id="dp-status">' + opt(DSTAT, p.status || 'Delivered') + '</select></label><label class="field">Date<input type="date" id="dp-date" value="' + e(p.date !== undefined ? p.date || '' : T()) + '"></label>' + inp('qty', 'Number of samples', 'type="number" min="0"', p.qty || '') + '<label class="field full">Sample codes<input id="dp-codes" value="' + e(p.codes || '') + '" placeholder="e.g. 2118, 2117, 2120 (leave empty for a full set if codes are not listed)"></label><label class="field">Sent how<input id="dp-method" list="dl-meth" value="' + e(p.method || '') + '"></label>' + inp('by_person', 'Sent by') + '<label class="field">Return due (if lent)<input type="date" id="dp-return" value="' + e(p.return_due || '') + '"></label><div class="field full"><span>Photo or receipt (optional)</span><input type="file" id="dp-file" accept="image/*,application/pdf"><input type="hidden" id="dp-photo" value="' + e(p.photo || '') + '"><span class="note" id="dp-fnote">' + (p.photo ? 'A file is attached. Choose another to replace it.' : 'Take a photo of the signed challan or receipt.') + '</span></div><label class="field full">Notes<textarea id="dp-notes">' + e(p.notes || '') + '</textarea></label></div><datalist id="dl-meth">' + METHODS.map(function (m) { return '<option value="' + e(m) + '">'; }).join('') + '</datalist><div class="row" style="margin-top:16px"><button class="btn primary" type="submit">Save dispatch</button><button type="button" class="btn" data-dx="dback" data-id="' + e(dealerId) + '">Cancel</button></div></form></div>');
   }
 
   /* ---- actions ---- */
@@ -350,18 +384,28 @@
   function closePhoto() { if (pd.open) pd.close(); if (pd._u) { URL.revokeObjectURL(pd._u); pd._u = null; } }
   pd.addEventListener('click', function (ev) { if (ev.target === pd) closePhoto(); });
   document.addEventListener('click', function (ev) {
+    if (ev.target.closest('a[href^="tel:"],a[href^="https://wa.me/"]')) return;
     var t = ev.target.closest('[data-dx]'); if (!t) return; var a = t.getAttribute('data-dx'), id = t.getAttribute('data-id');
     if (t.tagName === 'A') ev.preventDefault();
     if (a === 'tab') { ST.tab = id; render(); }
-    else if (a === 'open') detail(id);
-    else if (a === 'log') detail(id, true);
+    else if (a === 'open') { ST.dtab = 'fu'; detail(id); }
+    else if (a === 'dback') detail(id);
+    else if (a === 'dtab') { detail(ST.id, id); if (t.getAttribute('data-focus') && $('l-note')) $('l-note').focus(); }
+    else if (a === 'log') quickLog(id);
+    else if (a === 'qf') { ST.qf = id; render(); }
+    else if (a === 'pick') {
+      var k = t.getAttribute('data-k'), pv = t.getAttribute('data-v'), inp = $(k);
+      inp.value = k === 'l-out' && inp.value === pv ? '' : pv;
+      t.parentNode.querySelectorAll('.cp').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-v') === inp.value); });
+      if (k === 'l-out' && inp.value && $('l-next').dataset.manual !== '1') { var o = OUTC.filter(function (x) { return x[0] === inp.value; })[0]; $('l-next').value = o[1] ? NH.addDays($('l-date').value || T(), o[1]) : ''; }
+    }
     else if (a === 'close') close();
     else if (a === 'seed') seed();
     else if (a === 'newdealer') dealerForm(null);
     else if (a === 'editdealer') { ST.queue = ST.mode === 'detail' || ST.mode === 'dform' ? ST.queue : ST.order.slice(); if (ST.queue.indexOf(id) < 0) ST.queue = [id]; dealerForm(id); }
     else if (a === 'nf') nextFollow(id, +t.getAttribute('data-n'));
-    else if (a === 'lnext') $('l-next').value = NH.addDays($('l-date').value || T(), +t.getAttribute('data-n'));
-    else if (a === 'newdisp') dispForm(id);
+    else if (a === 'lnext') { var ln = +t.getAttribute('data-n'); $('l-next').value = ln ? NH.addDays($('l-date').value || T(), ln) : ''; $('l-next').dataset.manual = '1'; }
+    else if (a === 'newdisp') { ST.dtab = 'samples'; dispForm(id); }
     else if (a === 'dedit') { var p = S.dispatches.filter(function (x) { return x.id === id; })[0]; if (p) dispForm(p.dealer_id, p); }
     else if (a === 'ddel') { if (confirm('Delete this dispatch record?')) save('DELETE', '/api/dispatches?id=' + encodeURIComponent(id), null, 'Dispatch deleted'); }
     else if (a === 'adel') { if (confirm('Delete this history entry?')) save('DELETE', '/api/dealer-activity?id=' + encodeURIComponent(id), null, 'Entry deleted'); }
@@ -398,6 +442,8 @@
   bind('dstage', 'change', function (el) { ST.f.stage = el.value; ST.limit = 50; render(); });
   bind('down', 'change', function (el) { ST.f.owner = el.value; ST.limit = 50; render(); });
   bind('dflag', 'change', function (el) { ST.f.flag = el.value; ST.limit = 50; render(); });
+  bind('l-next', 'input', function (el) { el.dataset.manual = '1'; });
+  bind('dd-stage', 'change', function (el) { var d = dealer(ST.id); if (d) putDealer(d, { stage: el.value }, 'Stage updated'); });
   bind('dsort', 'change', function (el) { ST.sort = el.value; render(); });
   bind('dq', 'input', function (el) { ST.f.q = el.value; ST.limit = 50; render(); var q = $('dq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); });
 
@@ -406,8 +452,9 @@
     var g = function (k) { return $(k).value.trim(); }, btn = f.querySelector('button[type=submit]'); btn.disabled = true;
     var done = function (p) { p.then(null, function () { btn.disabled = false; }); };
     if (id === 'dlog') {
-      var d = dealer(ST.id), rec = { dealer_id: d.id, date: g('l-date'), kind: g('l-kind'), by_person: g('l-by'), note: g('l-note'), next_follow: g('l-next') };
-      done(save('POST', '/api/dealer-activity', rec).then(function () { var d2 = dealer(d.id); return putDealer(d2, { next_follow: rec.next_follow, stage: raise(d2, 'Contacted') }, 'Follow-up saved'); }));
+      var d = dealer(ST.id), rec = { dealer_id: d.id, date: g('l-date'), kind: g('l-kind') || 'Call', outcome: g('l-out'), by_person: g('l-by'), note: g('l-note'), next_step: g('l-step'), next_follow: g('l-next') }, wasQuick = ST.mode === 'qlog';
+      if (!rec.note && !rec.outcome && !rec.next_step) { NH.toast('Add an outcome or a note first.'); btn.disabled = false; return; }
+      done(save('POST', '/api/dealer-activity', rec).then(function () { var d2 = dealer(d.id), st2 = raise(d2, 'Contacted'); if (rec.outcome === 'Ordered') st2 = raise(Object.assign({}, d2, { stage: st2 }), 'Active dealer'); return putDealer(d2, { next_follow: rec.next_follow, stage: st2 }, 'Follow-up saved'); }).then(function () { if (wasQuick) close(); }));
     } else if (id === 'dform') {
       var body = { name: g('df-name'), type: g('df-type'), contact: g('df-contact'), phone: g('df-phone'), city: g('df-city'), address: g('df-address'), owners: g('df-owners'), stage: g('df-stage'), priority: g('df-priority'), next_follow: g('df-next'), notes: g('df-notes') };
       if (ST.id) { var nx = ev.submitter && ev.submitter.hasAttribute('data-next') ? ST.queue[ST.queue.indexOf(ST.id) + 1] : ''; done(save('PUT', '/api/dealers?id=' + encodeURIComponent(ST.id), body, 'Dealer saved').then(function () { if (nx) dealerForm(nx); else detail(ST.id); })); }
@@ -456,7 +503,7 @@
     if (!acts.length && !sent.length && !st.overdue && !st.tosend && !st.upd && !st.due.length) return [];
     L.push('', '*Dealers*', 'Follow-ups done: ' + acts.length + '  |  Samples sent / delivered: ' + sent.length + '  |  Follow-ups overdue: ' + st.overdue + (st.qOverdue ? ' (' + st.qOverdue + ' quotations)' : '') + '  |  Samples still to send: ' + st.tosend + '  |  Updates needed: ' + st.upd);
     if (si) L.push('Full sets available: ' + si.avail + ' (on hand ' + si.on + ', promised ' + si.res + ')' + (si.avail <= si.level ? ' – REORDER' : ''));
-    acts.forEach(function (x) { var d = dealer(x.dealer_id); L.push('• ' + (d ? d.name : '?') + ' – ' + x.kind + (x.by_person ? ' (' + x.by_person + ')' : '') + (x.note ? ': ' + x.note.replace(/^Imported from sheet:? ?/, '') : '')); });
+    acts.forEach(function (x) { var d = dealer(x.dealer_id); L.push('• ' + (d ? d.name : '?') + ' – ' + x.kind + (x.outcome ? ' [' + x.outcome + ']' : '') + (x.by_person ? ' (' + x.by_person + ')' : '') + (x.note ? ': ' + x.note.replace(/^Imported from sheet:? ?/, '') : '')); });
     sent.forEach(function (p) { var d = dealer(p.dealer_id); L.push('• Samples ' + p.status.toLowerCase() + ': ' + (d ? d.name : '?') + ' – ' + p.kind + (p.qty ? ' (' + p.qty + ')' : '')); });
     var due = st.due.slice(0, 8); if (due.length) { L.push('Follow-ups due:'); due.forEach(function (it) { L.push('• ' + it.title + ' – ' + (it.date < T() ? NH.diffDays(it.date, T()) + ' days overdue' : 'today') + (it.owner ? ' (' + it.owner + ')' : '')); }); }
     return L;
