@@ -22,7 +22,7 @@ function clean(b) {
   const total = sub - (sub > 0 ? sub * pct(b.discp) / 100 : 0) + num(b.freight) - num(b.discount);
   const data = {
     no, date: b.date, client: str(b.client, 200), contact: str(b.contact, 60), sales: str(b.sales, 120), scontact: str(b.scontact, 60),
-    items, follow: /^\d{4}-\d{2}-\d{2}$/.test(str(b.follow, 10)) ? b.follow : '', vid: str(b.vid, 60), dealer_id: str(b.dealer_id, 60), freight: str(b.freight, 30), discount: str(b.discount, 30), discp: str(b.discp, 10), advance: str(b.advance, 30), terms: str(b.terms, 12000),
+    items, follow: /^\d{4}-\d{2}-\d{2}$/.test(str(b.follow, 10)) ? b.follow : '', vid: str(b.vid, 60), dealer_id: str(b.dealer_id, 60), so: str(b.so, 40), lost_reason: str(b.lost_reason, 60), expiry: /^\d{4}-\d{2}-\d{2}$/.test(str(b.expiry, 10)) ? b.expiry : '', freight: str(b.freight, 30), discount: str(b.discount, 30), discp: str(b.discp, 10), advance: str(b.advance, 30), terms: str(b.terms, 12000),
   };
   return {
     id: no, date: data.date, client: data.client, sales: data.sales, contact: data.contact,

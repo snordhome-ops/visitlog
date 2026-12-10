@@ -3,9 +3,11 @@
   'use strict';
   var NH = window.NH, S = NH.state, e = NH.esc;
   var $ = function (id) { return document.getElementById(id); };
-  var STAGES = ['Lead', 'Contacted', 'Samples to be sent', 'Samples delivered', 'Active dealer', 'Inactive'];
+  var STAGES = ['Lead', 'Contacted', 'Samples to be sent', 'Samples delivered', 'Active dealer', 'Dormant', 'Inactive'];
+  var TIER_DAYS = { A: 14, B: 30, C: 60 }, DORMANT_DAYS = 90;
+  var MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   var LADDER = ['Lead', 'Contacted', 'Samples to be sent', 'Samples delivered', 'Active dealer'];
-  var STAGE_G = { 'Lead': 'visit', 'Contacted': 'followup', 'Samples to be sent': 'sample', 'Samples delivered': 'quote', 'Active dealer': 'sale', 'Inactive': 'closed' };
+  var STAGE_G = { 'Lead': 'visit', 'Contacted': 'followup', 'Samples to be sent': 'sample', 'Samples delivered': 'quote', 'Active dealer': 'sale', 'Dormant': 'closed', 'Inactive': 'closed' };
   var TYPES = ['Architect / designer', 'Kitchen maker', 'Furniture / joinery', 'Carpenter / KDW', 'Hardware shop', 'Developer', 'Showroom / display', 'Other'];
   var KINDS = ['Call', 'WhatsApp', 'Visit', 'Sample', 'Order', 'Note'];
   var OUTC = [['Interested', 3, 'good'], ['Needs samples', 2, 'info'], ['Quote requested', 2, 'info'], ['Will order', 3, 'good'], ['Ordered', 14, 'good'], ['No response', 2, 'warn'], ['Not interested', null, 'bad']];
@@ -59,7 +61,31 @@
   function short(n) { n = Math.round(n || 0); return n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(/\.0$/, '') + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'K' : String(n); }
 
   /* ---- dealer sales (ERP import) ---- */
-  function periods() { var m = {}; (S.sales || []).forEach(function (r) { m[r.period] = 1; }); return Object.keys(m).sort().reverse(); }
+  /* the last day a period label covers: "2026-11" -> 2026-11-30, "Jan-Mar 2026" -> 2026-03-31, "2026" -> end of year (never later than today) */
+  function periodEnd(p) {
+    p = String(p || '').toLowerCase(); var y = /(20\d\d)/.exec(p); if (!y) return '';
+    var yr = +y[1], mo = 12, m1 = /(20\d\d)-(\d{1,2})/.exec(p);
+    if (m1) mo = Math.min(12, +m1[2] || 12); else { var last = -1, i; for (i = 0; i < 12; i++) if (new RegExp('\\b' + MON[i]).test(p)) last = Math.max(last, i); if (last >= 0) mo = last + 1; }
+    var d = new Date(yr, mo, 0), end = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    return end > T() ? T() : end;
+  }
+  function periods() { var m = {}; (S.sales || []).forEach(function (r) { m[r.period] = 1; }); return Object.keys(m).sort(function (a, b) { var x = periodEnd(a), y = periodEnd(b); return x === y ? (a < b ? 1 : -1) : x < y ? 1 : -1; }); }
+  function unitCost() { var u = (S.stock || []).filter(function (x) { return x.kind === 'Unit cost'; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; }).pop(); return u ? u.qty : 0; }
+  function autoStage(d, v, t) {
+    if (d.stage === 'Inactive') return 'Inactive';
+    if (v.lastSale) return NH.diffDays(v.lastSale, t) <= DORMANT_DAYS ? 'Active dealer' : 'Dormant';
+    if (v.P.some(function (p) { return p.status === 'Delivered'; })) return 'Samples delivered';
+    if (v.pending.length || v.P.some(function (p) { return p.status === 'Sent'; })) return 'Samples to be sent';
+    return v.A.length ? 'Contacted' : 'Lead';
+  }
+  function stg(d) { return (DV[d.id] && DV[d.id].stage) || d.stage || 'Lead'; }
+  function autoOf(d) { return autoStage(Object.assign({}, d, { stage: '' }), DV[d.id], T()); }
+  function dupOf(d) {
+    var ks = keysOf(d.name), hit = null;
+    S.dealers.forEach(function (o) { if (o.id === d.id || hit) return; keysOf(o.name).forEach(function (k) { ks.forEach(function (x) { if (!hit && (k === x || (Math.min(k.length, x.length) >= 6 && (k.indexOf(x) >= 0 || x.indexOf(k) >= 0)))) hit = o; }); }); });
+    return hit;
+  }
+  function tierChip(v) { return '<span class="chip tier" title="Tier ' + v.tier + ': follow up every ' + v.cad + ' days (' + (v.tier === 'A' ? 'top dealers = first 80% of dealer sales' : v.tier === 'B' ? 'other dealers with sales' : 'no sales yet') + ')">Tier ' + v.tier + '</span>'; }
   function curPeriod() { var ps = periods(); return ST.period && ps.indexOf(ST.period) >= 0 ? ST.period : ps[0] || ''; }
   function salesMap() {
     var P = curPeriod(), m = {};
@@ -111,6 +137,21 @@
       out[d.id] = { d: d, A: A, P: P, held: held, full: full, count: Math.max(Object.keys(held).length, full ? setQty : delQty), missing: missing, pending: pending, last: last, any: any,
         erp: SM[d.id] || { sales: 0, profit: 0, orders: 0, open: 0, rows: [] }, overdue: !!d.next_follow && d.next_follow < t, today: d.next_follow === t, partial: any && !full, lk: lk, qv: qv, won: won, lastOrder: lo };
     });
+    var unit = unitCost(), lastErp = {}, ranked = [], tsum = 0;
+    (S.sales || []).forEach(function (r) { if (r.ignored || !r.dealer_id || !(+r.sales > 0)) return; var pe = periodEnd(r.period); if (pe && (!lastErp[r.dealer_id] || pe > lastErp[r.dealer_id])) lastErp[r.dealer_id] = pe; });
+    S.dealers.forEach(function (d) {
+      var v = out[d.id], fo = '', fd = '', sets = 0;
+      v.lk.quotes.forEach(function (q) { if (q.status === 'Won' && (!fo || q.date < fo)) fo = q.date; });
+      v.lk.visits.forEach(function (x) { if (NHS.isSale(x.status) && (!fo || x.date < fo)) fo = x.date; });
+      v.P.forEach(function (p) { if (p.status === 'Sent' || p.status === 'Delivered') { if (p.date && (!fd || p.date < fd)) fd = p.date; if (p.kind === 'Full set') sets++; } });
+      v.firstOrder = fo; v.firstSample = fd; v.sets = sets; v.sampleCost = sets * unit; v.daysToOrder = fo && fd && fo >= fd ? NH.diffDays(fd, fo) : null;
+      var ls = lastErp[d.id] || ''; if (v.lastOrder > ls) ls = v.lastOrder; v.lastSale = ls;
+      v.stage = autoStage(d, v, t);
+      if (v.erp.sales > 0) { ranked.push(d.id); tsum += v.erp.sales; }
+    });
+    ranked.sort(function (a, b) { return out[b].erp.sales - out[a].erp.sales; });
+    var acc = 0; ranked.forEach(function (id) { out[id].tier = acc < tsum * 0.8 ? 'A' : 'B'; acc += out[id].erp.sales; });
+    S.dealers.forEach(function (d) { var v = out[d.id]; if (!v.tier) v.tier = 'C'; v.cad = TIER_DAYS[v.tier]; });
     return out;
   }
   var DV = {};
@@ -143,7 +184,7 @@
       var v = DV[d.id]; if (d.stage === 'Inactive') return;
       if (v.pending.length) o.tosend++;
       if (v.missing.length) o.upd++;
-      if (d.stage === 'Active dealer') o.active++;
+      if (v.stage === 'Active dealer') o.active++;
     });
     queue().forEach(function (it) {
       if (it.date && it.date <= t) { o.due.push(it); if (it.date < t) { o.overdue++; if (it.kind === 'quote') o.qOverdue++; } }
@@ -175,15 +216,15 @@
 
   function tabList(st) {
     var f = ST.f, q = f.q.toLowerCase(), t = T(), ed = NH.canEdit();
-    var FL = { overdue: 'Follow-up overdue', pending: 'Samples to be sent', update: 'Needs sample update', nosample: 'No samples yet', noorder: 'Has samples, no order yet', nofollow: 'No follow-up date', noowner: 'No owner', nocity: 'No city', othertype: 'Type “Other”' };
+    var FL = { overdue: 'Follow-up overdue', pending: 'Samples to be sent', update: 'Needs sample update', nosample: 'No samples yet', noorder: 'Has samples, no order yet', nofollow: 'No follow-up date', noowner: 'No owner', nocity: 'No city', othertype: 'Type “Other”', dupe: 'Possible duplicate' };
     function has(d, v, k) {
       return k === 'overdue' ? v.overdue : k === 'pending' ? v.pending.length : k === 'update' ? v.missing.length : k === 'nosample' ? !v.any : k === 'noorder' ? (v.any && !v.lastOrder) :
-        k === 'nofollow' ? (!d.next_follow && d.stage !== 'Inactive') : k === 'noowner' ? !d.owners : k === 'nocity' ? !d.city : k === 'othertype' ? d.type === 'Other' : true;
+        k === 'nofollow' ? (!d.next_follow && d.stage !== 'Inactive') : k === 'noowner' ? !d.owners : k === 'nocity' ? !d.city : k === 'othertype' ? d.type === 'Other' : k === 'dupe' ? !!dupOf(d) : true;
     }
     var list = S.dealers.filter(function (d) {
       var v = DV[d.id];
       if (f.type && d.type !== f.type) return false;
-      if (f.stage && d.stage !== f.stage) return false;
+      if (f.stage && stg(d) !== f.stage) return false;
       if (f.owner && !mine(d, f.owner)) return false;
       if (f.flag && !has(d, v, f.flag)) return false;
       return !q || [d.name, d.contact, d.phone, d.city, d.address, d.notes, d.owners].join(' ').toLowerCase().indexOf(q) >= 0;
@@ -191,16 +232,17 @@
     var cmp = { name: function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; },
       next: function (a, b) { return (a.next_follow || '9999') < (b.next_follow || '9999') ? -1 : 1; },
       sales: function (a, b) { return DV[b.id].erp.sales - DV[a.id].erp.sales; },
+      orders: function (a, b) { return DV[b.id].erp.orders - DV[a.id].erp.orders || DV[b.id].erp.sales - DV[a.id].erp.sales; },
       value: function (a, b) { return DV[b.id].qv - DV[a.id].qv; },
       order: function (a, b) { return (DV[b.id].lastOrder || '') < (DV[a.id].lastOrder || '') ? -1 : 1; } };
     list.sort(cmp[ST.sort] || cmp.name); ST.order = list.map(function (d) { return d.id; });
     var h = '<div class="kpis k6" style="margin-bottom:14px"><div class="kpi"><div class="l">Dealers</div><div class="n">' + st.dealers + '</div></div><div class="kpi"><div class="l">Active dealers</div><div class="n" style="color:var(--good)">' + st.active + '</div></div><div class="kpi"><div class="l">Follow-ups overdue</div><div class="n"' + (st.overdue ? ' style="color:var(--bad)"' : '') + '>' + st.overdue + '</div><div class="d">' + (st.qOverdue ? 'incl. ' + st.qOverdue + ' quotation' + (st.qOverdue > 1 ? 's' : '') : 'dealers and quotes') + '</div></div><div class="kpi"><div class="l">Samples to be sent</div><div class="n">' + st.tosend + '</div><div class="d">dealers waiting</div></div><div class="kpi key"><div class="l">Sample updates needed</div><div class="n">' + st.upd + '</div><div class="d">missing new codes</div></div></div>';
     // clean-up helper: shows only while there is something to tidy
-    var cu = Object.keys(FL).filter(function (k) { return ['noowner', 'nocity', 'othertype', 'nofollow'].indexOf(k) >= 0; }).map(function (k) { var n = S.dealers.filter(function (d) { return has(d, DV[d.id], k); }).length; return [k, n]; }).filter(function (x) { return x[1]; });
+    var cu = Object.keys(FL).filter(function (k) { return ['noowner', 'nocity', 'othertype', 'nofollow', 'dupe'].indexOf(k) >= 0; }).map(function (k) { var n = S.dealers.filter(function (d) { return has(d, DV[d.id], k); }).length; return [k, n]; }).filter(function (x) { return x[1]; });
     var noOrig = !S.catalog.some(function (c) { return !c.added; });
     if ((cu.length || noOrig) && ed) h += '<div class="card" style="margin-bottom:14px"><h2>Tidy up your dealer data</h2><div class="row">' + cu.map(function (x) { return '<button class="btn sm' + (f.flag === x[0] ? ' primary' : '') + '" data-dx="flag" data-id="' + x[0] + '">' + e(FL[x[0]]) + ' · ' + x[1] + '</button>'; }).join('') + (cu.some(function (x) { return x[0] === 'nofollow'; }) ? '<button class="btn sm primary" data-dx="sched">Schedule undated follow-ups…</button>' : '') + '</div>' + (cu.length ? '<p class="note" style="margin:8px 0 0">Click a group to filter, then use <b>Edit</b> and <b>Save &amp; next</b> to fix them one after another.</p>' : '') + (noOrig ? '<p class="note" style="margin:8px 0 0;color:var(--warn)">The catalog has no original sample codes yet. Add them under Catalog (tick “Original set”) so “needs update” is exact.</p>' : '') + '</div>';
     function opt(a, v) { return a.map(function (x) { return '<option' + (x === v ? ' selected' : '') + '>' + e(x) + '</option>'; }).join(''); }
-    h += '<div class="row" style="margin-bottom:12px"><input class="inp" id="dq" type="search" placeholder="Search dealers…" value="' + e(f.q) + '" style="min-width:200px;flex:1"><select class="sel" id="dtype"><option value="">All types</option>' + opt(TYPES, f.type) + '</select><select class="sel" id="dstage"><option value="">All stages</option>' + opt(STAGES, f.stage) + '</select><select class="sel" id="down"><option value="">All owners</option>' + opt(ownerList(), f.owner) + '</select><select class="sel" id="dflag"><option value="">Everything</option>' + Object.keys(FL).map(function (k) { return '<option value="' + k + '"' + (f.flag === k ? ' selected' : '') + '>' + FL[k] + '</option>'; }).join('') + '</select><select class="sel" id="dsort" aria-label="Sort">' + [['name', 'Sort: name'], ['next', 'Sort: next follow-up'], ['sales', 'Sort: sales (ERP)'], ['value', 'Sort: quote value'], ['order', 'Sort: last order (quiet first)']].map(function (x) { return '<option value="' + x[0] + '"' + (ST.sort === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></div>';
+    h += '<div class="row" style="margin-bottom:12px"><input class="inp" id="dq" type="search" placeholder="Search dealers…" value="' + e(f.q) + '" style="min-width:200px;flex:1"><select class="sel" id="dtype"><option value="">All types</option>' + opt(TYPES, f.type) + '</select><select class="sel" id="dstage"><option value="">All stages</option>' + opt(STAGES, f.stage) + '</select><select class="sel" id="down"><option value="">All owners</option>' + opt(ownerList(), f.owner) + '</select><select class="sel" id="dflag"><option value="">Everything</option>' + Object.keys(FL).map(function (k) { return '<option value="' + k + '"' + (f.flag === k ? ' selected' : '') + '>' + FL[k] + '</option>'; }).join('') + '</select><select class="sel" id="dsort" aria-label="Sort">' + [['name', 'Sort: name'], ['next', 'Sort: next follow-up'], ['sales', 'Sort: sales (ERP)'], ['orders', 'Sort: number of orders'], ['value', 'Sort: quote value'], ['order', 'Sort: last order (quiet first)']].map(function (x) { return '<option value="' + x[0] + '"' + (ST.sort === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></div>';
     if (!list.length) return h + '<div class="card empty">No dealers match these filters.</div>';
     h += '<div class="rows"><div class="dh-row"><div>Dealer</div><div>Stage</div><div>Follow-up</div><div>Samples</div><div>Business</div><div></div></div>';
     list.slice(0, ST.limit).forEach(function (d) {
@@ -210,7 +252,7 @@
       if (v.missing.length) sm += ' ' + chip(v.missing.length + ' to update', 'warn');
       var biz = v.erp.sales ? '<b>' + pkr(v.erp.sales) + '</b> <span class="muted">sales · ' + v.erp.orders + ' order' + (v.erp.orders === 1 ? '' : 's') + '</span><div class="muted">' + (v.lk.quotes.length ? v.lk.quotes.length + ' quote' + (v.lk.quotes.length === 1 ? '' : 's') + ' · PKR ' + short(v.qv) : 'No quotes') + '</div>' : v.lk.quotes.length ? '<b>PKR ' + short(v.qv) + '</b> <span class="muted">· ' + v.lk.quotes.length + ' quote' + (v.lk.quotes.length === 1 ? '' : 's') + '</span>' : '<span class="muted">No quotes</span>';
       if (!v.erp.sales) biz += '<div class="muted">' + (v.lastOrder ? 'Last order ' + e(dd(v.lastOrder)) : v.any ? 'No order yet' : '') + '</div>';
-      h += '<div class="dr' + cls + '" data-dx="open" data-id="' + e(d.id) + '"><div class="dr-main"><b>' + e(d.name) + '</b><div class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</div></div><div class="dr-stage">' + stagePill(d.stage) + '</div><div class="dr-fu">' + fuChip(d.next_follow) + '<div class="muted">' + (v.last ? 'Last: ' + e(ago(v.last)) : 'Never contacted') + '</div></div><div class="dr-sm">' + sm + '</div><div class="dr-biz">' + biz + '</div><div class="dr-act">' + callBtns(d.phone) + (ed ? '<button class="btn sm primary" data-dx="log" data-id="' + e(d.id) + '">Log</button> <button class="btn sm" data-dx="editdealer" data-id="' + e(d.id) + '">Edit</button>' : '') + '</div></div>';
+      h += '<div class="dr' + cls + '" data-dx="open" data-id="' + e(d.id) + '"><div class="dr-main"><b>' + e(d.name) + '</b><div class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</div></div><div class="dr-stage">' + stagePill(stg(d)) + '<div style="margin-top:4px">' + tierChip(v) + '</div></div><div class="dr-fu">' + fuChip(d.next_follow) + '<div class="muted">' + (v.last ? 'Last: ' + e(ago(v.last)) : 'Never contacted') + '</div></div><div class="dr-sm">' + sm + '</div><div class="dr-biz">' + biz + '</div><div class="dr-act">' + callBtns(d.phone) + (ed ? '<button class="btn sm primary" data-dx="log" data-id="' + e(d.id) + '">Log</button> <button class="btn sm" data-dx="editdealer" data-id="' + e(d.id) + '">Edit</button>' : '') + '</div></div>';
     });
     h += '</div>';
     if (list.length > ST.limit) h += '<div class="row" style="margin-top:10px"><button class="btn" data-dx="more">Show 50 more</button><span class="note">Showing ' + ST.limit + ' of ' + list.length + ' dealers.</span></div>';
@@ -223,7 +265,8 @@
       if (f.owner && !ownsItem(it, f.owner)) return;
       var n = it.date; (!n ? g.n : n < t ? g.o : n === t ? g.t : n <= wk ? g.w : g.l).push(it);
     });
-    function by(a, b) { return a.date < b.date ? -1 : 1; }
+    function tr(it) { return it.kind === 'dealer' ? 'ABC'.indexOf(DV[it.id].tier) : -1; }
+    function by(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : tr(a) - tr(b); }
     g.o.sort(by); g.t.sort(by); g.w.sort(by); g.l.sort(by);
     g.n.sort(function (a, b) { return (a.last || '') < (b.last || '') ? -1 : 1; });
     var P = [['o', 'Overdue', 'bad'], ['t', 'Today', 'warn'], ['w', 'Next 7 days', 'info'], ['l', 'Later', ''], ['n', 'No date set', '']];
@@ -232,7 +275,7 @@
       var od = it.date && it.date < t, cls = od ? ' late' : it.date === t ? ' today' : '', b = callBtns(it.phone);
       if (it.kind === 'dealer') b += (ed ? '<button class="btn sm primary" data-dx="log" data-id="' + e(it.id) + '">Log</button> <button class="btn sm" data-dx="nf" data-id="' + e(it.id) + '" data-n="7" title="Move the next follow-up to a week from today">+1 week</button> ' : '');
       else b += (ed ? '<button class="btn sm" data-dx="qnf" data-id="' + e(it.id) + '" data-n="7">+1 week</button> <button class="btn sm" data-dx="qset" data-id="' + e(it.id) + '" data-s="Won">Won</button> <button class="btn sm" data-dx="qset" data-id="' + e(it.id) + '" data-s="Lost">Lost</button> ' : '') + '<button class="btn sm primary" data-dx="qopen" data-id="' + e(it.id) + '">Open quote</button>';
-      var main = (it.kind === 'quote' ? '<span class="pill g-quote" style="margin-right:6px">Quote</span>' : '') + '<b>' + e(it.title) + '</b><div class="muted">' + e(it.sub) + '</div>';
+      var main = (it.kind === 'quote' ? '<span class="pill g-quote" style="margin-right:6px">Quote</span>' : '') + '<b>' + e(it.title) + '</b>' + (it.kind === 'dealer' ? ' ' + tierChip(DV[it.id]) : '') + '<div class="muted">' + e(it.sub) + '</div>';
       return '<div class="fr' + cls + '"><div class="fr-main"' + (it.kind === 'dealer' ? ' data-dx="open" data-id="' + e(it.id) + '" style="cursor:pointer"' : '') + '>' + main + '</div><div class="fr-due">' + fuChip(it.date) + '<div class="muted">' + (it.last ? (it.kind === 'quote' ? 'Quoted ' : 'Last: ') + e(ago(it.last)) : 'Never contacted') + '</div></div><div class="fr-note">' + (it.out ? outChip(it.out) + ' ' : '') + e(String(it.note || '').slice(0, 130)) + (it.step ? '<div class="step">Next: ' + e(it.step) + '</div>' : '') + '</div><div class="fr-act">' + b + '</div></div>';
     }
     var any = false;
@@ -264,8 +307,8 @@
       var low = si.avail < 0 ? 'bad' : si.avail <= si.level ? 'warn' : 'good', msg = si.avail < 0 ? 'Short by ' + (-si.avail) + ' sets: reorder now' : si.avail <= si.level ? 'At or below reorder level: plan a reorder' : 'Stock is fine';
       h += '<div class="kpis k6" style="margin-bottom:10px"><div class="kpi"><div class="l">On hand</div><div class="n">' + si.on + '</div><div class="d">since ' + e(dd(si.op.date)) + '</div></div><div class="kpi"><div class="l">Promised (to be sent)</div><div class="n">' + si.res + '</div></div><div class="kpi key"><div class="l">Available</div><div class="n" style="color:var(--' + low + ')">' + si.avail + '</div><div class="d">' + e(msg) + '</div></div><div class="kpi"><div class="l">Reorder level</div><div class="n">' + si.level + '</div></div></div>';
     }
-    if (ed) h += '<form id="stform" class="row" autocomplete="off"><select class="sel" id="st-kind">' + (si ? '<option>Received</option><option>Written off</option><option>Reorder level</option><option>Opening</option>' : '<option>Opening</option>') + '</select><input class="inp" type="number" min="0" id="st-qty" placeholder="Sets" required style="width:100px"><input class="inp" type="date" id="st-date" value="' + T() + '"><input class="inp" id="st-note" placeholder="Note (optional)" style="flex:1;min-width:140px"><button class="btn primary" type="submit">' + (si ? 'Add entry' : 'Save opening stock') + '</button></form><p class="note" style="margin:6px 0 0">“Opening” resets the starting count. Only full sets are counted; partial and update dispatches do not use up stock.</p>';
-    if (L.length) h += '<div class="tw" style="margin-top:10px"><table><thead><tr><th>Date</th><th>Entry</th><th class="r">Sets</th><th>Note</th><th></th></tr></thead><tbody>' + L.slice(0, 8).map(function (x) { return '<tr><td class="num">' + e(dd(x.date)) + '</td><td>' + e(x.kind) + '</td><td class="r">' + x.qty + '</td><td class="rem">' + e(x.note) + '</td><td style="text-align:right">' + (ed ? '<button class="btn sm danger" data-dx="stdel" data-id="' + e(x.id) + '" aria-label="Delete entry">✕</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    if (ed) h += '<form id="stform" class="row" autocomplete="off"><select class="sel" id="st-kind">' + (si ? '<option>Received</option><option>Written off</option><option>Reorder level</option><option>Unit cost</option><option>Opening</option>' : '<option>Opening</option><option>Unit cost</option>') + '</select><input class="inp" type="number" min="0" id="st-qty" placeholder="Sets (or PKR for Unit cost)" required style="width:100px"><input class="inp" type="date" id="st-date" value="' + T() + '"><input class="inp" id="st-note" placeholder="Note (optional)" style="flex:1;min-width:140px"><button class="btn primary" type="submit">' + (si ? 'Add entry' : 'Save opening stock') + '</button></form><p class="note" style="margin:6px 0 0">“Opening” resets the starting count. Only full sets are counted; partial and update dispatches do not use up stock.</p>';
+    if (L.length) h += '<div class="tw" style="margin-top:10px"><table><thead><tr><th>Date</th><th>Entry</th><th class="r">Sets</th><th>Note</th><th></th></tr></thead><tbody>' + L.slice(0, 8).map(function (x) { return '<tr><td class="num">' + e(dd(x.date)) + '</td><td>' + e(x.kind) + '</td><td class="r">' + (x.kind === 'Unit cost' ? 'PKR ' + NH.fmt(x.qty) + ' / set' : x.qty) + '</td><td class="rem">' + e(x.note) + '</td><td style="text-align:right">' + (ed ? '<button class="btn sm danger" data-dx="stdel" data-id="' + e(x.id) + '" aria-label="Delete entry">✕</button>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
     return h + '</div>';
   }
   function tabSamples() {
@@ -296,25 +339,25 @@
     var ed = NH.canEdit(), ps = periods(), P = curPeriod(), all = (S.sales || []).filter(function (r) { return r.period === P; });
     if (!S.salesOk) return '<div class="card empty"><b>Dealer sales are not set up yet.</b><br>Open Supabase → SQL Editor, paste the latest <code>supabase.sql</code> and click Run, then reload this page.</div>';
     if (!ps.length) return '<div class="card empty"><b>No sales loaded yet.</b><br>Load the customer sales sheet you sent (77 ERP customers, already matched to your dealers where the names agree), or import a CSV exported from your ERP.' + (ed ? '<div class="row" style="justify-content:center;margin-top:12px"><button class="btn primary" data-dx="sload">Load sales from your sheet</button><button class="btn" data-dx="simport">Import CSV…</button></div>' : '') + '<input type="file" id="s-csv" accept=".csv,text/csv" hidden></div>';
-    var tot = 0, gp = 0, op = 0, linked = 0, ign = 0, need = 0, unl = 0;
-    all.forEach(function (r) { if (r.ignored) { ign++; return; } tot += +r.sales || 0; gp += +r.profit || 0; op += +r.open_orders || 0; if (r.dealer_id && dealer(r.dealer_id)) { linked += +r.sales || 0; if (r.auto) need++; } else unl++; });
+    var tot = 0, gp = 0, op = 0, linked = 0, ign = 0, need = 0, unl = 0, dsum = 0, dn = 0, usum = 0;
+    all.forEach(function (r) { if (r.ignored) { ign++; return; } tot += +r.sales || 0; gp += +r.profit || 0; op += +r.open_orders || 0; if (r.dealer_id && dealer(r.dealer_id)) { linked += +r.sales || 0; if (r.auto) need++; } else if (r.direct) { dsum += +r.sales || 0; dn++; } else { unl++; usum += +r.sales || 0; } });
     var f = ST.sf, q = ST.sq.toLowerCase();
     var list = all.filter(function (r) {
       var lk = !r.ignored && r.dealer_id && dealer(r.dealer_id);
-      if (f === 'check' && !(lk && r.auto)) return false; if (f === 'unlinked' && (r.ignored || lk)) return false; if (f === 'linked' && !lk) return false; if (f === 'ignored' && !r.ignored) return false;
+      if (f === 'check' && !(lk && r.auto)) return false; if (f === 'unlinked' && (r.ignored || r.direct || lk)) return false; if (f === 'direct' && !r.direct) return false; if (f === 'linked' && !lk) return false; if (f === 'ignored' && !r.ignored) return false;
       return !q || (r.customer_name + ' ' + r.customer_code + ' ' + ((dealer(r.dealer_id) || {}).name || '')).toLowerCase().indexOf(q) >= 0;
     }).sort(function (a, b) { return (+b.sales || 0) - (+a.sales || 0); });
     var h = '<div class="row" style="margin-bottom:12px"><label class="row" style="gap:6px">Period <select class="sel" id="speriod">' + ps.map(function (x) { return '<option' + (x === P ? ' selected' : '') + '>' + e(x) + '</option>'; }).join('') + '</select></label><span class="note" style="flex:1">Sales orders from your ERP “Sales Analysis by Customer”. Link each ERP customer to a dealer so the revenue shows on the dealer.</span>' + (ed ? '<button class="btn sm" data-dx="simport">Import CSV…</button><button class="btn sm danger" data-dx="sdelper" title="Remove all rows of this period">Delete period</button>' : '') + '<input type="file" id="s-csv" accept=".csv,text/csv" hidden></div>';
-    h += '<div class="kpis k6" style="margin-bottom:12px"><div class="kpi key"><div class="l">Sales orders</div><div class="n"><small>PKR</small>' + NHC.short(tot) + '</div><div class="d">' + (all.length - ign) + ' customers</div></div><div class="kpi"><div class="l">Linked to dealers</div><div class="n" style="color:var(--good)"><small>PKR</small>' + NHC.short(linked) + '</div><div class="d">' + (tot ? Math.round(linked / tot * 100) : 0) + '% of sales</div></div><div class="kpi"><div class="l">Not linked yet</div><div class="n" style="color:' + (unl ? 'var(--warn)' : 'inherit') + '">' + unl + '</div><div class="d">customers</div></div><div class="kpi"><div class="l">Gross profit</div><div class="n"><small>PKR</small>' + NHC.short(gp) + '</div><div class="d">' + (tot ? Math.round(gp / tot * 100) : 0) + '% margin</div></div><div class="kpi"><div class="l">Open orders</div><div class="n"><small>PKR</small>' + NHC.short(op) + '</div></div><div class="kpi"><div class="l">To confirm</div><div class="n" style="color:' + (need ? 'var(--warn)' : 'inherit') + '">' + need + '</div><div class="d">suggested links</div></div></div>';
-    var FL = [['', 'All ' + all.length], ['unlinked', 'Not linked ' + unl], ['check', 'To confirm ' + need], ['linked', 'Linked'], ['ignored', 'Ignored ' + ign]];
+    h += '<div class="kpis k6" style="margin-bottom:12px"><div class="kpi key"><div class="l">Sales orders</div><div class="n"><small>PKR</small>' + NHC.short(tot) + '</div><div class="d">' + (all.length - ign) + ' customers</div></div><div class="kpi"><div class="l">Dealer sales</div><div class="n" style="color:var(--good)"><small>PKR</small>' + NHC.short(linked) + '</div><div class="d">' + (tot ? Math.round(linked / tot * 100) : 0) + '% of sales</div></div><div class="kpi"><div class="l">Direct sales</div><div class="n"><small>PKR</small>' + NHC.short(dsum) + '</div><div class="d">' + dn + ' customers, no dealer</div></div><div class="kpi"><div class="l">Not classified</div><div class="n" style="color:' + (unl ? 'var(--warn)' : 'inherit') + '">' + unl + '</div><div class="d">' + (unl ? 'PKR ' + NHC.short(usum) + ' to place' : 'all placed') + '</div></div><div class="kpi"><div class="l">Gross profit</div><div class="n"><small>PKR</small>' + NHC.short(gp) + '</div><div class="d">' + (tot ? Math.round(gp / tot * 100) : 0) + '% margin</div></div><div class="kpi"><div class="l">To confirm</div><div class="n" style="color:' + (need ? 'var(--warn)' : 'inherit') + '">' + need + '</div><div class="d">suggested links</div></div></div>';
+    var FL = [['', 'All ' + all.length], ['unlinked', 'Not classified ' + unl], ['direct', 'Direct ' + dn], ['check', 'To confirm ' + need], ['linked', 'Linked'], ['ignored', 'Ignored ' + ign]];
     h += '<div class="row" style="margin-bottom:12px"><input class="inp" id="sq" type="search" placeholder="Search customer or dealer…" value="' + e(ST.sq) + '" style="min-width:200px;flex:1"><div class="chips" style="margin:0">' + FL.map(function (x) { return '<button class="cp' + (f === x[0] ? ' on' : '') + '" data-dx="sf" data-id="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' + (ed && need ? '<button class="btn sm primary" data-dx="sconfall">Confirm all suggested (' + need + ')</button>' : '') + '</div>';
     if (!list.length) return h + '<div class="card empty">No customers match.</div>';
     var dl = S.dealers.slice().sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
     h += '<div class="tw"><table><thead><tr><th>ERP customer</th><th class="r">Orders</th><th class="r">Sales (PKR)</th><th class="r">Profit</th><th class="r">Open</th><th>Dealer</th></tr></thead><tbody>' + list.map(function (r) {
-      var cur = r.ignored ? '__ign' : (r.dealer_id && dealer(r.dealer_id) ? r.dealer_id : ''), d = dealer(r.dealer_id);
-      var sel = ed ? '<select class="sel" data-sl="' + e(r.id) + '" aria-label="Dealer for ' + e(r.customer_name) + '"><option value="">— not linked —</option><option value="__ign"' + (cur === '__ign' ? ' selected' : '') + '>Ignore (not a dealer)</option>' + dl.map(function (x) { return '<option value="' + e(x.id) + '"' + (x.id === cur ? ' selected' : '') + '>' + e(x.name) + '</option>'; }).join('') + '</select>' : (r.ignored ? '<span class="muted">Ignored</span>' : d ? e(d.name) : '<span class="muted">Not linked</span>');
-      return '<tr><td><b>' + e(r.customer_name) + '</b><div class="muted mono">' + e(r.customer_code) + '</div></td><td class="r">' + (r.orders || 0) + '</td><td class="r">' + NH.fmt(r.sales) + '</td><td class="r' + (r.profit < 0 ? ' neg' : '') + '">' + NH.fmt(r.profit) + '</td><td class="r">' + (r.open_orders ? NH.fmt(r.open_orders) : '–') + '</td><td>' + sel + (r.auto && cur && cur !== '__ign' ? ' ' + chip('check', 'warn') + (ed ? ' <button class="btn sm" data-dx="sconf" data-id="' + e(r.id) + '">Confirm</button>' : '') : '') + '</td></tr>';
-    }).join('') + '</tbody></table></div><p class="note" style="margin-top:8px">“Ignore” is for internal accounts such as Nord Home for Samples, which carry sample cost rather than sales. Several ERP customers can link to one dealer (for example every “(Truvi)” client to Truvi Kitchens). Figures are sales orders, not invoices.</p>';
+      var cur = r.ignored ? '__ign' : r.direct ? '__dir' : (r.dealer_id && dealer(r.dealer_id) ? r.dealer_id : ''), d = dealer(r.dealer_id);
+      var sel = ed ? '<select class="sel" data-sl="' + e(r.id) + '" aria-label="Dealer for ' + e(r.customer_name) + '"><option value="">— not linked —</option><option value="__dir"' + (cur === '__dir' ? ' selected' : '') + '>Direct customer (no dealer)</option><option value="__ign"' + (cur === '__ign' ? ' selected' : '') + '>Internal / ignore</option>' + dl.map(function (x) { return '<option value="' + e(x.id) + '"' + (x.id === cur ? ' selected' : '') + '>' + e(x.name) + '</option>'; }).join('') + '</select>' : (r.ignored ? '<span class="muted">Ignored</span>' : r.direct ? '<span class="muted">Direct customer</span>' : d ? e(d.name) : '<span class="muted">Not linked</span>');
+      return '<tr><td><b>' + e(r.customer_name) + '</b><div class="muted mono">' + e(r.customer_code) + '</div></td><td class="r">' + (r.orders || 0) + '</td><td class="r">' + NH.fmt(r.sales) + '</td><td class="r' + (r.profit < 0 ? ' neg' : '') + '">' + NH.fmt(r.profit) + '</td><td class="r">' + (r.open_orders ? NH.fmt(r.open_orders) : '–') + '</td><td>' + sel + (r.auto && cur && cur !== '__ign' && cur !== '__dir' ? ' ' + chip('check', 'warn') + (ed ? ' <button class="btn sm" data-dx="sconf" data-id="' + e(r.id) + '">Confirm</button>' : '') : '') + '</td></tr>';
+    }).join('') + '</tbody></table></div><p class="note" style="margin-top:8px">Classify every ERP customer once: link it to a <b>dealer</b> (several customers can go to one dealer, e.g. all “(Truvi)” clients), mark it a <b>Direct customer</b> (buys from you, no dealer), or <b>Internal</b> (such as Nord Home for Samples, which carries sample cost). Your choice is remembered by customer code for every later import. Several ERP customers can link to one dealer (for example every “(Truvi)” client to Truvi Kitchens). Figures are sales orders, not invoices.</p>';
     return h;
   }
 
@@ -323,14 +366,14 @@
   function tabDash(st) {
     var P = curPeriod(), t = T(), ed = NH.canEdit(), si = stockInfo();
     var rows = (S.sales || []).filter(function (r) { return r.period === P && !r.ignored; }), tot = 0, gp = 0, op = 0, linked = 0;
-    rows.forEach(function (r) { tot += +r.sales || 0; gp += +r.profit || 0; op += +r.open_orders || 0; if (r.dealer_id && dealer(r.dealer_id)) linked += +r.sales || 0; });
+    rows.forEach(function (r) { tot += +r.sales || 0; if (r.dealer_id && dealer(r.dealer_id)) { linked += +r.sales || 0; gp += +r.profit || 0; op += +r.open_orders || 0; } });
     var withSales = S.dealers.filter(function (d) { return DV[d.id].erp.sales > 0; }), qOpen = 0, qWon = 0, nOpen = 0, nWon = 0;
     S.dealers.forEach(function (d) { DV[d.id].lk.quotes.forEach(function (q) { if (q.status === 'Open') { qOpen += q.total || 0; nOpen++; } else if (q.status === 'Won') { qWon += q.total || 0; nWon++; } }); });
     var pend = S.dispatches.filter(function (p) { return p.status === 'To be sent'; }).length, tran = S.dispatches.filter(function (p) { return p.status === 'Sent'; }).length;
     var h = '<div class="row" style="margin-bottom:12px;justify-content:space-between"><span class="note">' + (P ? 'Sales period: ' : 'No sales loaded yet. ') + (P ? '<b>' + e(P) + '</b> · ' : '') + (ps().length > 1 ? '<select class="sel" id="speriod">' + ps().map(function (x) { return '<option' + (x === P ? ' selected' : '') + '>' + e(x) + '</option>'; }).join('') + '</select>' : '') + (P ? '<button type="button" class="btn sm" data-dx="tab" data-id="sales">All customers</button>' : (ed ? '<button type="button" class="btn sm primary" data-dx="tab" data-id="sales">Load sales</button>' : '')) + '</span></div>';
     h += '<div class="kpis k6"><div class="kpi key"><div class="l">Dealer sales orders</div><div class="n"><small>PKR</small>' + NHC.short(linked) + '</div><div class="d">' + (tot ? Math.round(linked / tot * 100) + '% of PKR ' + NHC.short(tot) + ' ERP sales' : 'no sales loaded') + '</div></div>' +
-      '<div class="kpi"><div class="l">Gross profit</div><div class="n"><small>PKR</small>' + NHC.short(gp) + '</div><div class="d">' + (tot ? Math.round(gp / tot * 100) + '% margin' : '') + '</div></div>' +
-      '<div class="kpi"><div class="l">Open orders</div><div class="n"><small>PKR</small>' + NHC.short(op) + '</div><div class="d">not yet delivered</div></div>' +
+      '<div class="kpi"><div class="l">Dealer gross profit</div><div class="n"><small>PKR</small>' + NHC.short(gp) + '</div><div class="d">' + (linked ? Math.round(gp / linked * 100) + '% margin' : '') + '</div></div>' +
+      '<div class="kpi"><div class="l">Dealer open orders</div><div class="n"><small>PKR</small>' + NHC.short(op) + '</div><div class="d">not yet delivered</div></div>' +
       '<div class="kpi"><div class="l">Dealers with sales</div><div class="n">' + withSales.length + '<small style="margin-left:6px">of ' + st.dealers + '</small></div><div class="d">' + st.active + ' marked active</div></div>' +
       '<div class="kpi"><div class="l">Follow-ups overdue</div><div class="n" style="color:' + (st.overdue ? 'var(--bad)' : 'inherit') + '">' + st.overdue + '</div><div class="d">' + st.due.length + ' due today or earlier</div></div>' +
       '<div class="kpi"><div class="l">Samples to send</div><div class="n">' + pend + '</div><div class="d">' + st.upd + ' dealers need update</div></div></div>';
@@ -345,6 +388,9 @@
     h += '<div class="grid g21"><div class="card"><h2>Follow-ups logged, last 8 weeks</h2><div class="legend" id="dlg-act"></div><div class="chart" id="dch-act"></div></div>' +
       '<div class="card"><h2>Samples</h2><div class="tiles" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:0">' +
       [['send', 'To be sent', pend, pend ? 'info' : ''], ['upd', 'Need update', st.upd, st.upd ? 'warn' : ''], ['transit', 'In transit', tran, ''], ['stock', 'Full sets available', si ? si.avail : '–', si && si.avail <= si.level ? 'warn' : '']].map(function (x) { return '<button type="button" class="tile tb" data-dx="stab" data-id="' + x[0] + '"><div class="l">' + x[1] + '</div><div class="v" style="font-size:22px">' + x[2] + '</div></button>'; }).join('') + '</div></div></div>';
+    var stale = S.dealers.filter(function (d) { return d.stage !== 'Inactive' && d.stage !== DV[d.id].stage; });
+    if (stale.length) h += '<div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><span><b>' + stale.length + ' dealer stage' + (stale.length === 1 ? ' is' : 's are') + ' out of date.</b> <span class="muted">The dashboard already shows the correct stage from samples and orders. Save it so lists and reports match.</span></span>' + (ed ? '<button class="btn sm primary" data-dx="syncstage">Update stages</button>' : '') + '</div></div>';
+    h += healthBlock(ed, P, t);
     // quotes through dealers
     var oq = []; S.dealers.forEach(function (d) { DV[d.id].lk.quotes.forEach(function (q) { if (q.status === 'Open') oq.push([d, q]); }); }); oq.sort(function (a, b) { return (b[1].total || 0) - (a[1].total || 0); });
     h += '<div class="grid g21"><div class="card"><h2>Quotations from dealers</h2><div class="row" style="gap:26px;margin-bottom:8px"><div><div class="note">Open</div><b>PKR ' + NH.fmt(qOpen) + '</b> <span class="muted">· ' + nOpen + '</span></div><div><div class="note">Won (in app)</div><b>PKR ' + NH.fmt(qWon) + '</b> <span class="muted">· ' + nWon + '</span></div></div>' +
@@ -357,17 +403,80 @@
       '<h3 class="gh">Have samples, no sales yet <span class="muted">(' + nosale.length + ')</span></h3>' + (nosale.length ? '<div class="tw"><table><tbody>' + nosale.slice(0, 5).map(function (d) { return li(d, DV[d.id].last ? 'last contact ' + ago(DV[d.id].last) : 'never contacted'); }).join('') + '</tbody></table></div>' : '<p class="note">' + (P ? 'None.' : 'Load sales to see this.') + '</p>') + '</div></div>';
     // due list
     h += '<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Follow-ups due</h2><button class="btn sm" data-dx="tab" data-id="fu">Open follow-ups</button></div>' + (st.due.length ? '<div class="tw"><table><tbody>' + st.due.slice(0, 8).map(function (it) { return '<tr data-dx="' + (it.kind === 'quote' ? 'qopen' : 'open') + '" data-id="' + e(it.id) + '" style="cursor:pointer"><td>' + (it.kind === 'quote' ? '<span class="pill g-quote">Quote</span> ' : '') + '<b>' + e(it.title) + '</b></td><td>' + fuChip(it.date) + '</td><td class="muted">' + e(it.owner || '') + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<p class="note" style="margin-top:8px">Nothing due. Good.</p>') + '</div>';
+    h += '<details class="card" style="margin-top:14px"><summary><b>How the numbers are linked</b> <span class="muted">(read once)</span></summary><ol class="note" style="line-height:1.7;margin:8px 0 0 18px"><li><b>Visit</b>: pick the dealer in “Linked dealer”. The visit then counts under that dealer.</li><li><b>Quotation</b>: pick the dealer in the quotation editor. A quotation made from a visit inherits the visit’s dealer.</li><li><b>Not linked?</b> The app still tries to match by name (dealer name inside the visit’s Dealer / Reference / Architect / Client, or the quote’s client). An explicit pick always wins.</li><li><b>Sales (ERP)</b>: the Sales tab holds your ERP customers. Link each to a dealer (many customers can go to one dealer, e.g. all “(Truvi)” clients). These are the real sales figures.</li><li><b>Quotations Won in the app</b> are shown next to ERP sales, never added to them, so nothing is counted twice.</li><li><b>Follow-ups and samples</b> are logged on the dealer card and feed the Follow-ups and Samples tabs and this dashboard.</li></ol></details>';
     return h;
+  }
+
+  /* ---- targets, quotation health, sample return, trends (Dashboard) ---- */
+  function monthNow() { return T().slice(0, 7); }
+  function monthLabel(m) { return new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }); }
+  function people() { var m = {}; S.visits.forEach(function (v) { if (v.salesperson) m[v.salesperson.trim()] = 1; }); S.quotes.forEach(function (q) { if (q.sales) m[q.sales.trim()] = 1; }); ownerList().forEach(function (o) { m[o] = 1; }); return Object.keys(m).sort(); }
+  function achieved(t) {
+    var m = t.month, s0 = 0;
+    if (t.scope === 'person') { var k = NH.spKey(t.name); S.quotes.forEach(function (q) { if (q.status === 'Won' && q.date && q.date.slice(0, 7) === m && NH.spKey(q.sales) === k) s0 += q.total || 0; }); return s0; }
+    var d = S.dealers.filter(function (x) { return x.name === t.name; })[0]; if (!d) return 0;
+    var has = false; (S.sales || []).forEach(function (r) { if (r.dealer_id === d.id && !r.ignored && r.period === m) { s0 += +r.sales || 0; has = true; } });
+    if (has) return s0;
+    DV[d.id].lk.quotes.forEach(function (q) { if (q.status === 'Won' && q.date && q.date.slice(0, 7) === m) s0 += q.total || 0; });
+    return s0;
+  }
+  function salesByPeriod(per) { var m = {}; (S.sales || []).forEach(function (r) { if (r.period === per && !r.ignored && r.dealer_id && dealer(r.dealer_id)) m[r.dealer_id] = (m[r.dealer_id] || 0) + (+r.sales || 0); }); return m; }
+  function healthBlock(ed, P, t) {
+    var mo = ST.tmonth || monthNow(), tl = (S.targets || []).filter(function (x) { return x.month === mo; });
+    var dim = new Date(+mo.slice(0, 4), +mo.slice(5, 7), 0).getDate(), cur = monthNow(), pace = mo === cur ? (+t.slice(8, 10)) / dim : mo < cur ? 1 : 0;
+    var h = '<div class="grid g21" style="margin-top:14px"><div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Targets · ' + e(monthLabel(mo)) + '</h2><span class="row" style="gap:6px"><input type="month" class="inp" id="tmonth" value="' + e(mo) + '" style="width:auto">' + (ed && S.targetsOk ? '<button class="btn sm primary" data-dx="tnew">+ Set target</button>' : '') + '</span></div>';
+    if (!S.targetsOk) h += '<p class="note">Targets need the latest <code>supabase.sql</code> (run it once, then reload).</p>';
+    else if (!tl.length) h += '<p class="note">No targets for this month. Set one per sales person or per top dealer. People are measured by quotations marked Won; dealers by their ERP sales for that month (or Won quotations if no ERP month is loaded).</p>';
+    else h += tl.map(function (x) {
+      var a = achieved(x), pc = x.amount ? Math.round(a / x.amount * 100) : 0, st = pc >= 100 ? chip('Target met', 'good') : pace && a / x.amount < pace * 0.8 ? chip('Behind pace', 'bad') : chip('On track', 'info');
+      return '<div class="tg"><div class="bar w" data-tip="' + e(x.name + '\nAchieved: PKR ' + NH.fmt(a) + '\nTarget: PKR ' + NH.fmt(x.amount)) + '"><span>' + e(x.name) + ' <span class="muted">' + (x.scope === 'dealer' ? 'dealer' : 'person') + '</span></span><span class="t"><i style="width:' + Math.min(100, pc) + '%"></i></span><b>' + pc + '%</b></div><div class="muted" style="margin:-3px 0 6px">PKR ' + NH.fmt(a) + ' of PKR ' + NH.fmt(x.amount) + ' ' + st + (ed ? ' <button class="btn sm danger" data-dx="tdel" data-id="' + e(x.id) + '" aria-label="Delete target">✕</button>' : '') + '</div></div>';
+    }).join('');
+    h += '</div>';
+    // quotation health
+    var Q = S.quotes, open = Q.filter(function (x) { return x.status === 'Open'; }), exp = open.filter(function (x) { return x.expiry && x.expiry < t; }), wonNo = Q.filter(function (x) { return x.status === 'Won' && !x.so; });
+    var since = NH.addDays(t, -90), rec = Q.filter(function (x) { return x.date >= since; }), w = rec.filter(function (x) { return x.status === 'Won'; }).length, l = rec.filter(function (x) { return x.status === 'Lost'; }).length;
+    var rs = {}; Q.forEach(function (x) { if (x.status === 'Lost') rs[x.lost_reason || 'No reason recorded'] = (rs[x.lost_reason || 'No reason recorded'] || 0) + 1; });
+    var rl = Object.keys(rs).sort(function (a, b) { return rs[b] - rs[a]; }).slice(0, 4);
+    function qrows(list) { return '<div class="tw"><table><tbody>' + list.slice(0, 4).map(function (x) { return '<tr data-dx="qopen" data-id="' + e(x.no) + '" style="cursor:pointer"><td><b>#' + e(x.no) + '</b> ' + e(x.client || '—') + '</td><td class="r">PKR ' + NH.fmt(x.total) + '</td></tr>'; }).join('') + '</tbody></table></div>'; }
+    h += '<div class="card"><h2>Quotation health</h2><div class="tiles" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:0"><div class="tile"><div class="l">Open</div><div class="v">' + open.length + '</div><div class="muted">PKR ' + short(open.reduce(function (a, x) { return a + (x.total || 0); }, 0)) + '</div></div><div class="tile"><div class="l">Win rate, 90 days</div><div class="v">' + (w + l ? Math.round(w / (w + l) * 100) + '%' : '–') + '</div><div class="muted">' + w + ' won · ' + l + ' lost</div></div><div class="tile"><div class="l">Expired, still open</div><div class="v" style="color:' + (exp.length ? 'var(--bad)' : 'inherit') + '">' + exp.length + '</div></div><div class="tile"><div class="l">Won, no ERP order no.</div><div class="v" style="color:' + (wonNo.length ? 'var(--warn)' : 'inherit') + '">' + wonNo.length + '</div></div></div>' +
+      (exp.length ? '<h3 class="gh">Expired: follow up or close</h3>' + qrows(exp) : '') + (wonNo.length ? '<h3 class="gh">Won: add the ERP order number</h3>' + qrows(wonNo) : '') +
+      (rl.length ? '<h3 class="gh">Why quotations are lost</h3>' + rl.map(function (k) { return '<div class="bar w"><span>' + e(k) + '</span><span class="t"><i style="width:' + Math.round(rs[k] / rs[rl[0]] * 100) + '%"></i></span><b>' + rs[k] + '</b></div>'; }).join('') : '') + '</div></div>';
+    // sample return on cost
+    var unit = unitCost(), sd = S.dealers.filter(function (d) { return DV[d.id].sets > 0; }).sort(function (a, b) { return DV[b.id].sets - DV[a.id].sets; });
+    var spend = 0, ssales = 0; sd.forEach(function (d) { spend += DV[d.id].sampleCost; ssales += DV[d.id].erp.sales; });
+    var roi = '<div class="card"><h2>Sample return</h2>' + (unit ? '<p class="note" style="margin:0 0 8px">Sets sent: ' + sd.reduce(function (a, d) { return a + DV[d.id].sets; }, 0) + ' × PKR ' + NH.fmt(unit) + ' = <b>PKR ' + NH.fmt(spend) + '</b> spent. Those dealers bought PKR ' + short(ssales) + (spend ? ' (<b>' + (ssales / spend).toFixed(1) + '×</b> the sample cost)' : '') + '.</p>' : '<p class="note" style="margin:0 0 8px">Enter what one full sample set costs (Samples → Stock → “Unit cost”) to see the return on each dealer.</p>');
+    roi += sd.length ? '<div class="tw"><table><thead><tr><th>Dealer</th><th class="r">Sets</th>' + (unit ? '<th class="r">Cost</th>' : '') + '<th class="r">Sales</th>' + (unit ? '<th class="r">Return</th>' : '') + '<th class="r">Days to 1st order</th></tr></thead><tbody>' + sd.slice(0, 8).map(function (d) { var v = DV[d.id]; return '<tr data-dx="open" data-id="' + e(d.id) + '" style="cursor:pointer"><td><b>' + e(d.name) + '</b></td><td class="r">' + v.sets + '</td>' + (unit ? '<td class="r">' + short(v.sampleCost) + '</td>' : '') + '<td class="r">' + (v.erp.sales ? short(v.erp.sales) : '–') + '</td>' + (unit ? '<td class="r">' + (v.erp.sales && v.sampleCost ? (v.erp.sales / v.sampleCost).toFixed(1) + '×' : '–') + '</td>' : '') + '<td class="r">' + (v.daysToOrder != null ? v.daysToOrder + 'd' : '–') + '</td></tr>'; }).join('') + '</tbody></table></div>' : '<p class="note">No full sets sent yet.</p>';
+    roi += '</div>';
+    // period trend
+    var pl = periods(), tr = '';
+    ST.trend = null;
+    if (pl.length >= 2) {
+      var arr = pl.slice(0, 12).reverse(), vals = arr.map(function (per) { var m = salesByPeriod(per), n = 0; Object.keys(m).forEach(function (k) { n += m[k]; }); return n; });
+      ST.trend = { labels: arr, vals: vals };
+      var cm = salesByPeriod(P), prev = pl[pl.indexOf(P) + 1], pm = prev ? salesByPeriod(prev) : null, mv = [];
+      if (pm) S.dealers.forEach(function (d) { var dlt = (cm[d.id] || 0) - (pm[d.id] || 0); if (dlt) mv.push([d, dlt]); });
+      mv.sort(function (a, b) { return b[1] - a[1]; });
+      function mrow(x) { return '<tr data-dx="open" data-id="' + e(x[0].id) + '" style="cursor:pointer"><td><b>' + e(x[0].name) + '</b></td><td class="r" style="color:' + (x[1] > 0 ? 'var(--good)' : 'var(--bad)') + '">' + (x[1] > 0 ? '+' : '−') + short(Math.abs(x[1])) + '</td></tr>'; }
+      tr = '<div class="card"><h2>Sales by period</h2><div class="chart" id="dch-trend"></div>' + (pm ? '<h3 class="gh">Biggest changes, ' + e(P) + ' vs ' + e(prev) + '</h3><div class="tw"><table><tbody>' + mv.slice(0, 3).filter(function (x) { return x[1] > 0; }).map(mrow).join('') + mv.slice(-3).reverse().filter(function (x) { return x[1] < 0; }).map(mrow).join('') + '</tbody></table></div>' : '') + '</div>';
+    }
+    return h + '<div class="grid g21">' + roi + (tr || '<div class="card"><h2>Sales by period</h2><p class="note">Import one ERP sheet per month (name the period like 2026-11) and this shows growth, and which dealers are rising or slowing.</p></div>') + '</div>';
+  }
+  function targetForm() {
+    ST.mode = 'tform'; var mo = ST.tmonth || monthNow();
+    open(head('Set monthly target') + '<div class="db"><form id="tform" autocomplete="off"><div class="form"><label class="field">For<select id="t-scope"><option value="person">Sales person</option><option value="dealer">Dealer</option></select></label><label class="field">Name *<input id="t-name" list="dl-tp" required placeholder="e.g. Kamran"></label><datalist id="dl-tp">' + people().map(function (x) { return '<option value="' + e(x) + '">'; }).join('') + '</datalist><datalist id="dl-td">' + S.dealers.map(function (x) { return '<option value="' + e(x.name) + '">'; }).join('') + '</datalist><label class="field">Month<input type="month" id="t-month" value="' + e(mo) + '" required></label><label class="field">Target (PKR) *<input type="number" min="1" id="t-amt" required placeholder="e.g. 2000000"></label></div><div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Save target</button><span class="note">Setting the same name and month again replaces the old target.</span></div></form></div>');
+    $('t-name').focus();
   }
   function ps() { return periods(); }
   function drawDash() {
     var G = NHS.GROUPS, col = function (id) { return (G.filter(function (g) { return g.id === id; })[0] || {}).color || 'var(--c-bar)'; };
     var el = $('dch-stage');
     if (el) {
-      var segs = STAGES.map(function (s) { return { name: s, color: col(STAGE_G[s]), value: S.dealers.filter(function (d) { return (d.stage || 'Lead') === s; }).length }; });
+      var segs = STAGES.map(function (s) { return { name: s, color: s === 'Dormant' ? '#a8a29e' : col(STAGE_G[s]), value: S.dealers.filter(function (d) { return stg(d) === s; }).length }; });
       NHC.donut(el, { segments: segs, big: String(S.dealers.length), small: 'dealers', label: 'Dealers by stage' });
       var dl = $('dl-stage'); if (dl) dl.innerHTML = segs.slice().reverse().map(function (s) { return '<div><i style="background:' + s.color + '"></i>' + e(s.name) + '<b>' + s.value + '</b><span class="p">' + (S.dealers.length ? Math.round(s.value / S.dealers.length * 100) : 0) + '%</span></div>'; }).join('');
     }
+    var et = $('dch-trend');
+    if (et && ST.trend) NHC.stacked(et, { labels: ST.trend.labels, series: [{ name: 'Dealer sales', color: col('sale'), values: ST.trend.vals }], tipTitle: function (i) { return ST.trend.labels[i]; }, label: 'Dealer sales by period', fmt: function (v) { return 'PKR ' + NH.fmt(v); }, axis: NHC.short, height: 200 });
     var ea = $('dch-act');
     if (ea) {
       var t = T(), w0 = weekOf(t), keys = [], labels = [];
@@ -421,24 +530,24 @@
     return '<input type="hidden" id="' + id + '" value="' + e(cur) + '"><div class="chips">' + list.map(function (x) { return '<button type="button" class="cp' + (x === cur ? ' on' : '') + '" data-dx="pick" data-k="' + id + '" data-v="' + e(x) + '">' + e(x) + '</button>'; }).join('') + '</div>';
   }
   function logForm(d, v) {
-    var t = T(), fut = d.next_follow && d.next_follow > t ? d.next_follow : '';
+    var t = T(), fut = d.next_follow && d.next_follow > t ? d.next_follow : NH.addDays(t, v.cad);
     return '<form id="dlog" autocomplete="off"><div class="lf-l">What happened</div>' + picker('l-kind', KINDS, 'Call') + '<div class="lf-l">Outcome</div>' + picker('l-out', OUTC.map(function (x) { return x[0]; }), '') +
       '<label class="field">Note<textarea id="l-note" placeholder="What was said, what he needs, what we promised…"></textarea></label>' +
       '<div class="lf-l" style="margin-top:12px">Next follow-up</div><div class="row" style="margin:4px 0 8px"><input type="date" class="inp" id="l-next" value="' + fut + '" style="width:auto"><button type="button" class="btn sm" data-dx="lnext" data-n="1">Tomorrow</button><button type="button" class="btn sm" data-dx="lnext" data-n="3">3 days</button><button type="button" class="btn sm" data-dx="lnext" data-n="7">1 week</button><button type="button" class="btn sm" data-dx="lnext" data-n="14">2 weeks</button><button type="button" class="btn sm" data-dx="lnext" data-n="30">1 month</button><button type="button" class="btn sm" data-dx="lnext" data-n="0">None needed</button></div>' +
       '<label class="field"><span>Next step <span class="muted">(what to do next time)</span></span><input id="l-step" placeholder="e.g. Send price list, bring the new samples"></label>' +
       '<div class="form" style="margin-top:10px"><label class="field">Date of contact<input type="date" id="l-date" value="' + t + '" required></label><label class="field">By<input id="l-by" list="dl-own" value="' + e((d.owners || '').split(',')[0].trim()) + '"></label></div><datalist id="dl-own">' + ownerList().map(function (o) { return '<option value="' + e(o) + '">'; }).join('') + '</datalist>' +
-      '<div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Save follow-up</button><span class="note">Picking an outcome suggests the next date. You can change it.</span></div></form>';
+      '<div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Save follow-up</button><span class="note">Next date defaults to this dealer’s cycle (Tier ' + v.tier + ': ' + v.cad + ' days). Picking an outcome can change it.</span></div></form>';
   }
   function quickLog(id) {
     var d = dealer(id); if (!d) return; DV = derive(); var v = DV[id], a0 = v.A[0];
     ST.mode = 'qlog'; ST.id = id;
-    open(head('Log follow-up · ' + e(d.name)) + '<div class="db"><div class="ctx"><div class="row">' + callBtns(d.phone) + stagePill(d.stage) + '<span class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</span></div><div style="margin-top:6px">' + (v.last ? 'Last contact <b>' + e(ago(v.last)) + '</b>' + (a0 ? ' · ' + outChip(a0.outcome) + ' ' + e(String(a0.note || '').replace(/^Imported from sheet:? ?/, '').slice(0, 140)) : '') : 'Not contacted yet') + (a0 && a0.next_step ? '<div class="step">Planned: ' + e(a0.next_step) + '</div>' : '') + '</div>' + (v.pending.length ? '<div class="muted" style="margin-top:4px">Samples waiting to be sent</div>' : '') + '</div>' + logForm(d, v) + '</div>');
+    open(head('Log follow-up · ' + e(d.name)) + '<div class="db"><div class="ctx"><div class="row">' + callBtns(d.phone) + stagePill(stg(d)) + '<span class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</span></div><div style="margin-top:6px">' + (v.last ? 'Last contact <b>' + e(ago(v.last)) + '</b>' + (a0 ? ' · ' + outChip(a0.outcome) + ' ' + e(String(a0.note || '').replace(/^Imported from sheet:? ?/, '').slice(0, 140)) : '') : 'Not contacted yet') + (a0 && a0.next_step ? '<div class="step">Planned: ' + e(a0.next_step) + '</div>' : '') + '</div>' + (v.pending.length ? '<div class="muted" style="margin-top:4px">Samples waiting to be sent</div>' : '') + '</div>' + logForm(d, v) + '</div>');
     $('l-note').focus();
   }
   function detail(id, tab) {
     var d = dealer(id); if (!d) { close(); return; }
     if (tab) ST.dtab = tab; ST.mode = 'detail'; ST.id = id; DV = derive(); var v = DV[id], ed = NH.canEdit(), t = T(), a0 = v.A[0];
-    var h = head(e(d.name) + ' ' + stagePill(d.stage)) + '<div class="db"><div class="row" style="margin-bottom:4px">' + callBtns(d.phone) + (ed ? '<button class="btn sm primary" data-dx="dtab" data-id="fu" data-focus="1">Log follow-up</button><button class="btn sm" data-dx="newdisp" data-id="' + e(id) + '">New dispatch</button><button class="btn sm" data-dx="editdealer" data-id="' + e(id) + '">Edit dealer</button>' : '') + '<span class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</span></div>';
+    var h = head(e(d.name) + ' ' + stagePill(stg(d)) + ' ' + tierChip(DV[id])) + '<div class="db"><div class="row" style="margin-bottom:4px">' + callBtns(d.phone) + (ed ? '<button class="btn sm primary" data-dx="dtab" data-id="fu" data-focus="1">Log follow-up</button><button class="btn sm" data-dx="newdisp" data-id="' + e(id) + '">New dispatch</button><button class="btn sm" data-dx="editdealer" data-id="' + e(id) + '">Edit dealer</button>' : '') + '<span class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</span></div>';
     h += '<div class="tiles"><div class="tile"><div class="l">Next follow-up</div><div class="v">' + fuChip(d.next_follow) + '</div>' + (d.next_follow ? '<div class="muted">' + e(NH.dDay(d.next_follow)) + '</div>' : '') + (ed ? '<div class="row" style="gap:4px;margin-top:6px"><button class="btn sm" data-dx="nf" data-id="' + e(id) + '" data-n="3">+3d</button><button class="btn sm" data-dx="nf" data-id="' + e(id) + '" data-n="7">+1w</button><button class="btn sm" data-dx="nf" data-id="' + e(id) + '" data-n="0">Clear</button></div>' : '') + '</div>' +
       '<div class="tile"><div class="l">Last contact</div><div class="v">' + (v.last ? e(ago(v.last)) : 'Never') + '</div><div class="muted">' + (a0 ? outChip(a0.outcome) + ' ' + e(a0.kind) : '') + '</div></div>' +
       '<div class="tile"><div class="l">Samples</div><div class="v">' + (v.any ? v.count + (v.full ? '' : ' (partial)') : 'None') + '</div><div class="muted">' + (v.pending.length ? chip('To send', 'info') + ' ' : '') + (v.missing.length ? chip(v.missing.length + ' to update', 'warn') : v.any ? 'Up to date' : '') + '</div></div>' +
@@ -452,7 +561,7 @@
       h += perfBlock(v);
     } else if (ST.dtab === 'det') {
       h += '<div class="form" style="margin-bottom:12px">' + [['Type', d.type], ['City', d.city], ['Owner', d.owners], ['Contact person', d.contact], ['Phone', d.phone], ['Priority', d.priority], ['Address', d.address]].map(function (x) { return '<div><div class="note">' + x[0] + '</div><div>' + (x[1] ? e(x[1]) : '<span class="muted">–</span>') + '</div></div>'; }).join('') + (d.notes ? '<div class="full"><div class="note">Notes</div><div>' + e(d.notes) + '</div></div>' : '') + '</div>' +
-        (ed ? '<label class="field" style="max-width:260px">Stage<select id="dd-stage">' + opt(STAGES, d.stage) + '</select></label><div class="row" style="margin-top:14px;justify-content:space-between"><span></span><button class="btn sm danger" data-dx="deldealer" data-id="' + e(id) + '">Delete dealer</button></div>' : '');
+        (ed ? '<label class="field" style="max-width:300px">Status<select id="dd-stage"><option value="Auto">Automatic: ' + e(d.stage === 'Inactive' ? autoOf(d) : stg(d)) + '</option><option value="Inactive"' + (d.stage === 'Inactive' ? ' selected' : '') + '>Inactive (paused)</option></select><span class="note">The stage follows samples and orders. Choose Inactive to pause a dealer.</span></label><div class="row" style="margin-top:14px;justify-content:space-between"><span></span><button class="btn sm danger" data-dx="deldealer" data-id="' + e(id) + '">Delete dealer</button></div>' : '');
     } else {
       if (ed) h += logForm(d, v);
       h += '<h3 class="gh" style="margin-top:20px">History</h3>' + (v.A.length ? '<ul class="tl">' + v.A.map(function (a) { return '<li><div><b>' + e(dd(a.date)) + '</b> ' + chip(a.kind) + ' ' + outChip(a.outcome) + (a.by_person ? ' <span class="muted">' + e(a.by_person) + '</span>' : '') + (ed ? ' <button class="btn sm danger" data-dx="adel" data-id="' + e(a.id) + '" aria-label="Delete entry">✕</button>' : '') + '</div>' + (a.note ? '<div>' + e(a.note) + '</div>' : '') + (a.next_step ? '<div class="step">Next step: ' + e(a.next_step) + '</div>' : '') + '</li>'; }).join('') + '</ul>' : '<p class="note">No follow-ups logged yet.</p>');
@@ -463,7 +572,7 @@
     var d = id ? dealer(id) : {}, ed = !!id; ST.mode = 'dform'; ST.id = id || null;
     function inp(k, l, x) { return '<label class="field">' + l + '<input id="df-' + k + '" value="' + e(d[k] || '') + '" ' + (x || '') + '></label>'; }
     var cities = Array.from(new Set(S.dealers.map(function (x) { return x.city; }).filter(Boolean)));
-    open(head(ed ? 'Edit dealer' : 'New dealer') + '<div class="db"><form id="dform" autocomplete="off"><div class="form">' + inp('name', 'Dealer / firm name *', 'required') + '<label class="field">Type<select id="df-type">' + opt(TYPES, d.type || 'Other') + '</select></label>' + inp('contact', 'Contact person') + inp('phone', 'Phone', 'inputmode="tel"') + inp('city', 'City', 'list="dl-city"') + inp('owners', 'Owner (sales person)', 'placeholder="e.g. Kamran, Sajawal"') + '<label class="field">Stage<select id="df-stage">' + opt(STAGES, d.stage || 'Lead') + '</select></label><label class="field">Priority<select id="df-priority">' + opt(['High', 'Normal', 'Low'], d.priority || 'Normal') + '</select></label><label class="field">Next follow-up<input type="date" id="df-next" value="' + e(d.next_follow || '') + '"></label><label class="field full">Address<input id="df-address" value="' + e(d.address || '') + '"></label><label class="field full">Notes<textarea id="df-notes">' + e(d.notes || '') + '</textarea></label></div><datalist id="dl-city">' + cities.map(function (c) { return '<option value="' + e(c) + '">'; }).join('') + '</datalist><div class="row" style="margin-top:16px"><button class="btn primary" type="submit">' + (ed ? 'Save changes' : 'Save dealer') + '</button>' + (ed && ST.queue.indexOf(id) >= 0 && ST.queue.indexOf(id) < ST.queue.length - 1 ? '<button class="btn" type="submit" data-next>Save &amp; next (' + (ST.queue.length - ST.queue.indexOf(id) - 1) + ' left)</button>' : '') + '<button type="button" class="btn" data-dx="' + (ed ? 'dback' : 'close') + '" data-id="' + e(id || '') + '">Cancel</button></div></form></div>');
+    open(head(ed ? 'Edit dealer' : 'New dealer') + '<div class="db"><form id="dform" autocomplete="off"><div class="form">' + inp('name', 'Dealer / firm name *', 'required') + '<label class="field">Type<select id="df-type">' + opt(TYPES, d.type || 'Other') + '</select></label>' + inp('contact', 'Contact person') + inp('phone', 'Phone', 'inputmode="tel"') + inp('city', 'City', 'list="dl-city"') + inp('owners', 'Owner (sales person)', 'placeholder="e.g. Kamran, Sajawal"') + '<label class="field">Status<select id="df-stage"><option value="Auto">Automatic (from samples and orders)</option><option value="Inactive"' + (d.stage === 'Inactive' ? ' selected' : '') + '>Inactive (paused)</option></select></label><label class="field">Priority<select id="df-priority">' + opt(['High', 'Normal', 'Low'], d.priority || 'Normal') + '</select></label><label class="field">Next follow-up<input type="date" id="df-next" value="' + e(d.next_follow || '') + '"></label><label class="field full">Address<input id="df-address" value="' + e(d.address || '') + '"></label><label class="field full">Notes<textarea id="df-notes">' + e(d.notes || '') + '</textarea></label></div><datalist id="dl-city">' + cities.map(function (c) { return '<option value="' + e(c) + '">'; }).join('') + '</datalist><div class="row" style="margin-top:16px"><button class="btn primary" type="submit">' + (ed ? 'Save changes' : 'Save dealer') + '</button>' + (ed && ST.queue.indexOf(id) >= 0 && ST.queue.indexOf(id) < ST.queue.length - 1 ? '<button class="btn" type="submit" data-next>Save &amp; next (' + (ST.queue.length - ST.queue.indexOf(id) - 1) + ' left)</button>' : '') + '<button type="button" class="btn" data-dx="' + (ed ? 'dback' : 'close') + '" data-id="' + e(id || '') + '">Cancel</button></div></form></div>');
   }
 
   function dispForm(dealerId, p, pre) {
@@ -519,9 +628,9 @@
       if (!period || !period.trim()) return; period = period.trim();
       var mem = {}; (S.sales || []).forEach(function (r) { if (r.customer_code) mem[r.customer_code] = r; });
       var rows = R.map(function (r) {
-        var o = { customer_code: (r[c.code] || '').trim(), customer_name: (r[c.name] || '').trim(), orders: n(r[c.ord]), sales: n(r[c.sales]), profit: c.gp < 0 ? 0 : n(r[c.gp]), open_orders: c.open < 0 ? 0 : n(r[c.open]), dealer_id: '', ignored: 0, auto: 0 };
+        var o = { customer_code: (r[c.code] || '').trim(), customer_name: (r[c.name] || '').trim(), orders: n(r[c.ord]), sales: n(r[c.sales]), profit: c.gp < 0 ? 0 : n(r[c.gp]), open_orders: c.open < 0 ? 0 : n(r[c.open]), dealer_id: '', ignored: 0, direct: 0, auto: 0 };
         var m = o.customer_code && mem[o.customer_code];
-        if (m) { o.dealer_id = m.dealer_id; o.ignored = m.ignored; o.auto = m.auto; } else { o.dealer_id = suggest(o.customer_name); o.auto = o.dealer_id ? 1 : 0; }
+        if (m) { o.dealer_id = m.dealer_id; o.ignored = m.ignored; o.direct = m.direct || 0; o.auto = m.auto; } else { o.dealer_id = suggest(o.customer_name); o.auto = o.dealer_id ? 1 : 0; }
         return o;
       }).filter(function (o) { return o.customer_name; });
       if (!rows.length) { NH.toast('No customer rows found in this file.'); return; }
@@ -532,11 +641,13 @@
   document.addEventListener('change', function (ev) {
     var t = ev.target;
     if (t.id === 's-csv' && t.files[0]) { importCsv(t.files[0]); t.value = ''; }
+    else if (t.id === 'tmonth') { ST.tmonth = t.value || ''; render(); }
+    else if (t.id === 't-scope') { $('t-name').setAttribute('list', t.value === 'dealer' ? 'dl-td' : 'dl-tp'); }
     else if (t.id === 'speriod') { ST.period = t.value; DV = derive(); render(); }
     else if (t.getAttribute && t.getAttribute('data-sl')) {
       var r = (S.sales || []).filter(function (x) { return x.id === t.getAttribute('data-sl'); })[0]; if (!r) return;
-      var ign = t.value === '__ign';
-      save('PUT', '/api/dealer-sales?id=' + encodeURIComponent(r.id), Object.assign({}, r, { dealer_id: ign ? '' : t.value, ignored: ign ? 1 : 0, auto: 0 }), ign ? 'Marked as ignored' : t.value ? 'Linked to ' + (dealer(t.value) || {}).name : 'Link removed');
+      var ign = t.value === '__ign', dir = t.value === '__dir';
+      save('PUT', '/api/dealer-sales?id=' + encodeURIComponent(r.id), Object.assign({}, r, { dealer_id: ign || dir ? '' : t.value, ignored: ign ? 1 : 0, direct: dir ? 1 : 0, auto: 0 }), ign ? 'Marked as internal' : dir ? 'Marked as a direct customer' : t.value ? 'Linked to ' + (dealer(t.value) || {}).name : 'Link removed');
     }
   });
   document.addEventListener('input', function (x) { if (x.target.id === 'sq') { ST.sq = x.target.value; render(); var q = $('sq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
@@ -573,6 +684,10 @@
     if (t.tagName === 'A') ev.preventDefault();
     if (a === 'tab') { ST.tab = id; render(); if (S.view !== 'dealers') NH.go('dealers'); }
     else if (a === 'stab') { ST.tab = 'samples'; ST.stab = id; render(); if (S.view !== 'dealers') NH.go('dealers'); }
+    else if (a === 'syncstage') { var stl = S.dealers.filter(function (d) { return d.stage !== 'Inactive' && d.stage !== DV[d.id].stage; }); var prs = Promise.resolve(); stl.forEach(function (d) { prs = prs.then(function () { return NH.api('PUT', '/api/dealers?id=' + encodeURIComponent(d.id), Object.assign({}, d, { stage: DV[d.id].stage })); }); }); prs.then(function () { NH.toast(stl.length + ' stages updated'); return NH.reload(); }, fail); }
+    else if (a === 'tdel') { if (confirm('Delete this target?')) save('DELETE', '/api/targets?id=' + encodeURIComponent(id), null, 'Target deleted'); }
+    else if (a === 'tnew') targetForm();
+    else if (a === 'actall_unused') { var P2 = curPeriod(), tgt = S.dealers.filter(function (d) { return d.stage !== 'Active dealer' && DV[d.id].erp.sales > 0; }); if (tgt.length && confirm('Mark ' + tgt.length + ' dealers as Active dealer?')) { var pr2 = Promise.resolve(); tgt.forEach(function (d) { pr2 = pr2.then(function () { return NH.api('PUT', '/api/dealers?id=' + encodeURIComponent(d.id), Object.assign({}, d, { stage: 'Active dealer' })); }); }); pr2.then(function () { NH.toast(tgt.length + ' dealers marked Active'); return NH.reload(); }, fail); } }
     else if (a === 'sdmore') { ST.sdone += 50; render(); }
     else if (a === 'sf') { ST.sf = ST.sf === id ? '' : id; render(); }
     else if (a === 'sload') loadSales();
@@ -635,12 +750,12 @@
   bind('down', 'change', function (el) { ST.f.owner = el.value; ST.limit = 50; render(); });
   bind('dflag', 'change', function (el) { ST.f.flag = el.value; ST.limit = 50; render(); });
   bind('l-next', 'input', function (el) { el.dataset.manual = '1'; });
-  bind('dd-stage', 'change', function (el) { var d = dealer(ST.id); if (d) putDealer(d, { stage: el.value }, 'Stage updated'); });
+  bind('dd-stage', 'change', function (el) { var d = dealer(ST.id); if (d) putDealer(d, { stage: el.value === 'Inactive' ? 'Inactive' : autoOf(d) }, 'Status updated'); });
   bind('dsort', 'change', function (el) { ST.sort = el.value; render(); });
   bind('dq', 'input', function (el) { ST.f.q = el.value; ST.limit = 50; render(); var q = $('dq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); });
 
   document.addEventListener('submit', function (ev) {
-    var f = ev.target, id = f.id; if (['dlog', 'dform', 'dpform', 'catform', 'stform', 'sform'].indexOf(id) < 0) return; ev.preventDefault();
+    var f = ev.target, id = f.id; if (['dlog', 'dform', 'dpform', 'catform', 'stform', 'sform', 'tform'].indexOf(id) < 0) return; ev.preventDefault();
     var g = function (k) { return $(k).value.trim(); }, btn = f.querySelector('button[type=submit]'); btn.disabled = true;
     var done = function (p) { p.then(null, function () { btn.disabled = false; }); };
     if (id === 'dlog') {
@@ -648,8 +763,9 @@
       if (!rec.note && !rec.outcome && !rec.next_step) { NH.toast('Add an outcome or a note first.'); btn.disabled = false; return; }
       done(save('POST', '/api/dealer-activity', rec).then(function () { var d2 = dealer(d.id), st2 = raise(d2, 'Contacted'); if (rec.outcome === 'Ordered') st2 = raise(Object.assign({}, d2, { stage: st2 }), 'Active dealer'); return putDealer(d2, { next_follow: rec.next_follow, stage: st2 }, 'Follow-up saved'); }).then(function () { if (wasQuick) close(); }));
     } else if (id === 'dform') {
-      var body = { name: g('df-name'), type: g('df-type'), contact: g('df-contact'), phone: g('df-phone'), city: g('df-city'), address: g('df-address'), owners: g('df-owners'), stage: g('df-stage'), priority: g('df-priority'), next_follow: g('df-next'), notes: g('df-notes') };
+      var body = { name: g('df-name'), type: g('df-type'), contact: g('df-contact'), phone: g('df-phone'), city: g('df-city'), address: g('df-address'), owners: g('df-owners'), stage: g('df-stage') === 'Inactive' ? 'Inactive' : (ST.id && dealer(ST.id) ? (dealer(ST.id).stage === 'Inactive' ? autoOf(dealer(ST.id)) : stg(dealer(ST.id))) : 'Lead'), priority: g('df-priority'), next_follow: g('df-next'), notes: g('df-notes') };
       if (ST.id) { var nx = ev.submitter && ev.submitter.hasAttribute('data-next') ? ST.queue[ST.queue.indexOf(ST.id) + 1] : ''; done(save('PUT', '/api/dealers?id=' + encodeURIComponent(ST.id), body, 'Dealer saved').then(function () { if (nx) dealerForm(nx); else detail(ST.id); })); }
+      else if (dupOf({ id: '', name: body.name }) && !confirm('A dealer with a very similar name already exists: “' + dupOf({ id: '', name: body.name }).name + '”.\nAdd this one anyway?')) { btn.disabled = false; }
       else done(save('POST', '/api/dealers', body, 'Dealer added').then(function (r) { detail(r.ids[0]); }));
     } else if (id === 'dpform') {
       var cs = codes(g('dp-codes')), qty = parseInt(g('dp-qty'), 10) || cs.length, st = g('dp-status');
@@ -661,6 +777,13 @@
       done(r.then(function () { var d3 = dealer(ST.id); var tgt = st === 'To be sent' ? 'Samples to be sent' : st === 'Returned' ? d3.stage : 'Samples delivered'; var ns = raise(d3, tgt); if (ns !== d3.stage) return putDealer(d3, { stage: ns }); }).then(function () { detail(ST.id); }));
     } else if (id === 'stform') {
       done(save('POST', '/api/stock', { kind: g('st-kind'), qty: parseInt(g('st-qty'), 10) || 0, date: g('st-date') || T(), note: g('st-note') }, 'Stock updated'));
+    } else if (id === 'tform') {
+      var sc = g('t-scope'), nm = g('t-name'), mo2 = g('t-month'), am = parseFloat(g('t-amt'));
+      if (sc === 'dealer') { var dm = S.dealers.filter(function (x) { return x.name.toLowerCase() === nm.toLowerCase(); })[0]; if (!dm) { NH.toast('Pick a dealer from the list.'); btn.disabled = false; return; } nm = dm.name; }
+      if (!nm || !mo2 || !(am > 0)) { btn.disabled = false; return; }
+      var ex = (S.targets || []).filter(function (x) { return x.scope === sc && x.name.toLowerCase() === nm.toLowerCase() && x.month === mo2; })[0], tb = { scope: sc, name: nm, month: mo2, amount: am };
+      ST.tmonth = mo2;
+      done((ex ? save('PUT', '/api/targets?id=' + encodeURIComponent(ex.id), tb, 'Target updated') : save('POST', '/api/targets', tb, 'Target saved')).then(close));
     } else if (id === 'sform') {
       var its = queue().filter(function (it) { return !it.date && (it.kind === 'dealer' ? $('s-d').checked : $('s-q').checked); });
       its.sort(function (a, b) { return a.kind !== b.kind ? (a.kind === 'quote' ? -1 : 1) : (a.last || '') < (b.last || '') ? -1 : 1; });
@@ -698,6 +821,8 @@
     acts.forEach(function (x) { var d = dealer(x.dealer_id); L.push('• ' + (d ? d.name : '?') + ' – ' + x.kind + (x.outcome ? ' [' + x.outcome + ']' : '') + (x.by_person ? ' (' + x.by_person + ')' : '') + (x.note ? ': ' + x.note.replace(/^Imported from sheet:? ?/, '') : '')); });
     sent.forEach(function (p) { var d = dealer(p.dealer_id); L.push('• Samples ' + p.status.toLowerCase() + ': ' + (d ? d.name : '?') + ' – ' + p.kind + (p.qty ? ' (' + p.qty + ')' : '')); });
     var due = st.due.slice(0, 8); if (due.length) { L.push('Follow-ups due:'); due.forEach(function (it) { L.push('• ' + it.title + ' – ' + (it.date < T() ? NH.diffDays(it.date, T()) + ' days overdue' : 'today') + (it.owner ? ' (' + it.owner + ')' : '')); }); }
+    var aod = S.dealers.filter(function (d) { return d.stage !== 'Inactive' && DV[d.id].tier === 'A' && DV[d.id].overdue; });
+    if (aod.length) { L.push('Top dealers (Tier A) overdue for follow-up:'); aod.slice(0, 6).forEach(function (d) { L.push('• ' + d.name + ' – ' + NH.diffDays(d.next_follow, T()) + ' days overdue' + (d.owners ? ' (' + d.owners + ')' : '')); }); }
     return L;
   }
   NH.dealers = { render: render, dashCard: dashCard, reportLines: reportLines, dataChanged: function () {

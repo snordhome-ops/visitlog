@@ -299,3 +299,6 @@ td.neg{color:var(--bad)}
 .tabs{overflow-x:auto;scrollbar-width:none}
 .tabs::-webkit-scrollbar{display:none}
 .tabs button{white-space:nowrap;flex:0 0 auto}
+
+.chip.tier{background:var(--neutral-soft);color:var(--muted);font-size:11px}
+.tg .bar{margin-bottom:2px}

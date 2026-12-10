@@ -5,7 +5,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var STATUSES = NHS.names;
   var ARCH = ['', 'Yes', 'No', 'Designer', 'Carpenter'];
-  var state = NH.state = { visits: [], quotes: [], stock: [], vlimit: 100, dealers: [], sales: [], salesOk: false, activity: [], dispatches: [], catalog: [], dealersErr: false, loaded: false, view: 'dashboard', range: 30, period: 'day', date: today(), filter: { q: '', sp: '', status: '', month: '' }, editing: null, confirmDel: null };
+  var state = NH.state = { visits: [], quotes: [], stock: [], vlimit: 100, dealers: [], sales: [], salesOk: false, targets: [], targetsOk: false, activity: [], dispatches: [], catalog: [], dealersErr: false, loaded: false, view: 'dashboard', range: 30, period: 'day', date: today(), filter: { q: '', sp: '', status: '', month: '' }, editing: null, confirmDel: null };
 
   /* ---------- helpers ---------- */
   function pad(n) { return String(n).padStart(2, '0'); }
@@ -147,11 +147,11 @@
 
   function load() {
     var soft = function (p) { return p.catch(function (er) { if (er && er.message === 'auth') throw er; return null; }); };
-    return Promise.all([api('GET', '/api/visits'), api('GET', '/api/quotations'), soft(api('GET', '/api/dealers')), soft(api('GET', '/api/dealer-activity')), soft(api('GET', '/api/dispatches')), soft(api('GET', '/api/catalog')), soft(api('GET', '/api/stock')), soft(api('GET', '/api/dealer-sales'))]).then(function (r) {
+    return Promise.all([api('GET', '/api/visits'), api('GET', '/api/quotations'), soft(api('GET', '/api/dealers')), soft(api('GET', '/api/dealer-activity')), soft(api('GET', '/api/dispatches')), soft(api('GET', '/api/catalog')), soft(api('GET', '/api/stock')), soft(api('GET', '/api/dealer-sales')), soft(api('GET', '/api/targets'))]).then(function (r) {
       state.visits = r[0].map(function (x) { x.status = x.status || 'Visit only'; return x; });
       state.quotes = r[1];
       state.dealersErr = !(r[2] && r[3] && r[4] && r[5]);
-      state.dealers = r[2] || []; state.activity = r[3] || []; state.dispatches = r[4] || []; state.catalog = r[5] || []; state.stock = r[6] || []; state.stockOk = !!r[6]; state.sales = r[7] || []; state.salesOk = !!r[7];
+      state.dealers = r[2] || []; state.activity = r[3] || []; state.dispatches = r[4] || []; state.catalog = r[5] || []; state.stock = r[6] || []; state.stockOk = !!r[6]; state.sales = r[7] || []; state.salesOk = !!r[7]; state.targets = r[8] || []; state.targetsOk = !!r[8];
       var first = !state.loaded; state.loaded = true;
       if (first && state.visits.length && !state.visits.some(function (v) { return v.date === state.date; })) state.date = state.visits.reduce(function (m, v) { return v.date > m ? v.date : m; }, '');
       if (NH.quote) NH.quote.dataChanged();
@@ -320,7 +320,7 @@
     o = o || {}; var ed = NH.canEdit();
     var h = '<div class="tw"><table><thead><tr>' + (o.dates ? '<th>Date</th>' : '<th class="r">#</th>') + '<th>Client</th><th>Location</th><th>Reference</th><th>Architect</th><th>Sales person</th><th>Status</th><th>Products / remarks</th>' + (o.actions ? '<th></th>' : '') + '</tr></thead><tbody>';
     list.forEach(function (v, i) {
-      h += '<tr>' + (o.dates ? '<td class="num" style="white-space:nowrap">' + esc(dDay(v.date)) + '</td>' : '<td class="r">' + (i + 1) + '</td>') + '<td><b>' + esc(v.client) + '</b>' + (v.phone ? '<div class="mono muted">' + esc(v.phone) + '</div>' : '') + '</td><td>' + esc(v.location) + '</td><td>' + esc(v.reference) + '</td><td>' + esc(v.architect) + (v.dealer ? '<div class="muted">' + esc(v.dealer) + '</div>' : '') + '</td><td>' + esc(v.salesperson) + '</td><td>' + pill(v.status) + '</td><td class="rem">' + (v.interest ? '<div class="mono">' + esc(v.interest) + '</div>' : '') + esc(v.remarks) + '</td>';
+      h += '<tr>' + (o.dates ? '<td class="num" style="white-space:nowrap">' + esc(dDay(v.date)) + '</td>' : '<td class="r">' + (i + 1) + '</td>') + '<td><b>' + esc(v.client) + '</b>' + (v.phone ? '<div class="mono muted">' + esc(v.phone) + '</div>' : '') + '</td><td>' + esc(v.location) + '</td><td>' + esc(v.reference) + '</td><td>' + esc(v.architect) + dealerCell(v) + '</td><td>' + esc(v.salesperson) + '</td><td>' + pill(v.status) + '</td><td class="rem">' + (v.interest ? '<div class="mono">' + esc(v.interest) + '</div>' : '') + esc(v.remarks) + '</td>';
       if (o.actions) h += '<td style="white-space:nowrap">' + (ed ? (state.confirmDel === v.id ? '<button class="btn sm danger" data-del="' + v.id + '">Delete?</button> <button class="btn sm" data-cancel-del>No</button>' : '<button class="btn sm" data-quote="' + v.id + '">Quote</button> <button class="btn sm" data-edit="' + v.id + '">Edit</button> <button class="btn sm danger" data-askdel="' + v.id + '" aria-label="Delete visit">✕</button>') : '') + '</td>';
       h += '</tr>';
     });
@@ -347,12 +347,17 @@
     $('v-visits').innerHTML = h;
   }
 
+  /* shared prompts for closing a quotation */
+  NH.LOST = ['Price too high', 'Went to competitor', 'Project delayed', 'No response', 'Other'];
+  NH.askLost = function () { var n = prompt('Why was it lost?\n1 Price too high\n2 Went to competitor\n3 Project delayed\n4 No response\n5 Other', '1'); if (n == null) return null; var i = parseInt(n, 10); return NH.LOST[(i >= 1 && i <= 5 ? i : 5) - 1]; };
+  NH.askSO = function () { var s = prompt('ERP sales order number for this win?\n(leave blank if it is not raised yet)', ''); return s == null ? null : s.trim(); };
   /* dealer dropdown used in the visit form (the quotation editor has its own copy in quote.js) */
   function dealerSelect(cur) {
     if (!state.dealers.length) return '';
     var list = state.dealers.slice().sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
     return '<label class="field">Linked dealer<select id="f-dealer_id"><option value="">— not linked —</option>' + list.map(function (d) { return '<option value="' + esc(d.id) + '"' + (d.id === cur ? ' selected' : '') + '>' + esc(d.name) + '</option>'; }).join('') + '</select></label>';
   }
+  function dealerCell(v) { var d = v.dealer_id && state.dealers.filter(function (x) { return x.id === v.dealer_id; })[0], t = d ? d.name : v.dealer; return t ? '<div class="muted">' + (d ? '🔗 ' : '') + esc(t) + '</div>' : ''; }
   /* visit dialog */
   function openVisit(v) {
     var e = v || null, f = e || { date: state.view === 'report' ? state.date : today(), status: 'Visit only' };

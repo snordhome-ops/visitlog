@@ -20,14 +20,14 @@
 
   var defaults = store('defaults') || { sales: 'Mr. Kamran Akbar', scontact: '' };
   var S = null, tab = 'edit', confirmDel = null, filter = { q: '', status: '' };
-  var FIELDS = ['no', 'date', 'client', 'contact', 'sales', 'scontact', 'freight', 'discp', 'discount', 'advance', 'terms'];
+  var FIELDS = ['no', 'date', 'client', 'contact', 'sales', 'scontact', 'freight', 'discp', 'discount', 'advance', 'terms', 'so', 'expiry'];
 
   function nextNo() {
     var n = store('lastNo') || 5771;
     saved().forEach(function (q) { var x = parseInt(q.no, 10); if (x && x > n) n = x; });
     return String(n + 1);
   }
-  function newQuote() { return { no: nextNo(), date: today(), client: '', contact: '', sales: defaults.sales, scontact: defaults.scontact, items: [blankItem()], freight: '', discp: '', discount: '', advance: '', terms: TERMS, status: 'Open', follow: '', vid: '', dealer_id: '' }; }
+  function newQuote() { return { no: nextNo(), date: today(), client: '', contact: '', sales: defaults.sales, scontact: defaults.scontact, items: [blankItem()], freight: '', discp: '', discount: '', advance: '', terms: TERMS, status: 'Open', follow: '', vid: '', dealer_id: '', so: '', lost_reason: '', expiry: NH.addDays(today(), 14) }; }
   function totals() {
     var sales = 0, ret = 0; S.items.forEach(function (i) { var v = lineTotal(i); if (v < 0) ret -= v; else sales += v; });
     var sub = sales - ret, dpPct = sub > 0 ? pct(S.discp) : 0, dpAmt = sub * dpPct / 100;
@@ -48,7 +48,7 @@
       '<label class="field">Quotation / Invoice no.<input id="f_no" inputmode="numeric"></label><label class="field">Date<input id="f_date" type="date"></label>' +
       '<label class="field">Client name<input id="f_client" autocomplete="off"></label><label class="field">Client contact no.<input id="f_contact" inputmode="tel"></label>' +
       '<label class="field">Sales person<input id="f_sales"></label><label class="field">Sales person contact<input id="f_scontact" inputmode="tel"></label>' +
-      '<label class="field" id="f_dealer_w">Dealer<select id="f_dealer"></select></label><label class="field w">Status<select id="f_status"><option>Open</option><option>Won</option><option>Lost</option></select></label></div></section>' +
+      '<label class="field" id="f_dealer_w">Dealer<select id="f_dealer"></select></label><label class="field w">Status<select id="f_status"><option>Open</option><option>Won</option><option>Lost</option></select></label><label class="field">Valid until<input id="f_expiry" type="date"></label><label class="field" id="f_so_w" hidden>ERP sales order no.<input id="f_so" placeholder="e.g. SO-1234"></label><label class="field" id="f_reason_w" hidden>Reason lost *<select id="f_reason"></select></label></div></section>' +
       '<section class="card"><h2>Items</h2><div id="items" style="display:flex;flex-direction:column;gap:10px"></div><div style="margin-top:10px"><button class="btn" id="bAdd">+ Add item</button></div>' +
       '<p class="note" style="margin-top:8px">Qty × Rate gives the price. If Rate is empty, Unit Price is used. Choose Return for returned goods: they are deducted from the total, and the quotation shows a refund if the client is owed money.</p>' +
       '<datalist id="dl_p"></datalist><datalist id="dl_u"><option>Sheet</option><option>Pcs</option><option>Set</option><option>Meter</option><option>Roll</option><option>Box</option><option>Delivered</option><option>Return</option></datalist></section>' +
@@ -126,7 +126,12 @@
     el.innerHTML = '<option value="">— not linked to a dealer —</option>' + L.map(function (d) { return '<option value="' + NH.esc(d.id) + '">' + NH.esc(d.name) + '</option>'; }).join('');
     el.value = S && S.dealer_id && L.some(function (d) { return d.id === S.dealer_id; }) ? S.dealer_id : '';
   }
-  function fillForm() { FIELDS.forEach(function (k) { $('f_' + k).value = S[k] || ''; }); $('f_status').value = S.status || 'Open'; dealerOpts(); }
+  function fillForm() { FIELDS.forEach(function (k) { $('f_' + k).value = S[k] || ''; }); $('f_status').value = S.status || 'Open'; dealerOpts(); statusFields(); }
+  function statusFields() {
+    var st = S.status || 'Open', r = $('f_reason');
+    if (!r.options.length) r.innerHTML = '<option value="">— choose —</option>' + NH.LOST.map(function (x) { return '<option>' + x + '</option>'; }).join('');
+    r.value = S.lost_reason || ''; $('f_so_w').hidden = st !== 'Won'; $('f_reason_w').hidden = st !== 'Lost';
+  }
   function products() {
     var prods = {}; saved().concat([S]).forEach(function (q) { (q.items || []).forEach(function (i) { if (i.p) prods[i.p] = 1; }); });
     $('dl_p').innerHTML = Object.keys(prods).map(function (p) { return '<option value="' + esc(p) + '">'; }).join('');
@@ -141,6 +146,9 @@
   function put(q) { return NH.api('PUT', '/api/quotations', q); }
   function saveQ() {
     if (!S.client.trim() && !S.items.some(function (i) { return i.p; })) { toast('Add a client name or an item first'); return; }
+    if (S.status === 'Lost' && !S.lost_reason) { toast('Choose the reason this quotation was lost.'); $('f_reason').focus(); return; }
+    if (S.status !== 'Lost') S.lost_reason = '';
+    if (S.status === 'Open' && !S.expiry) S.expiry = NH.addDays(S.date || NH.today(), 14);
     var b = $('bSave'); b.disabled = true;
     if (S.status === 'Open' && !S.follow) S.follow = NH.addDays(NH.today(), 3);
     put(S).then(function () {
@@ -149,17 +157,24 @@
     }, function (e) { toast(e.status === 403 ? 'Your account is view-only.' : 'Could not save. Check your connection and try again.'); }).then(function () { b.disabled = false; });
   }
 
+  function qBadge(x) {
+    if (x.status === 'Open' && x.expiry && x.expiry < today()) return '<div><span class="pill g-closed">Expired ' + esc(dmy(x.expiry)) + '</span></div>';
+    if (x.status === 'Won') return x.so ? '<div class="muted mono">' + esc(x.so) + '</div>' : '<div><span class="pill g-followup">No ERP order no.</span></div>';
+    if (x.status === 'Lost' && x.lost_reason) return '<div class="muted">' + esc(x.lost_reason) + '</div>';
+    return '';
+  }
+  function dealerTag(id) { var d = id && (NH.state.dealers || []).filter(function (z) { return z.id === id; })[0]; return d ? '<div class="muted">Dealer: ' + esc(d.name) + '</div>' : ''; }
   function renderList() {
     var q = filter.q.toLowerCase();
-    var list = saved().filter(function (x) { return (!filter.status || x.status === filter.status) && (!q || [x.no, x.client, x.sales, x.contact].join(' ').toLowerCase().indexOf(q) >= 0); })
+    var list = saved().filter(function (x) { return (!filter.status || x.status === filter.status) && (!q || [x.no, x.client, x.sales, x.contact, ((NH.state.dealers || []).filter(function (z) { return z.id === x.dealer_id; })[0] || {}).name].join(' ').toLowerCase().indexOf(q) >= 0); })
       .sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (parseInt(b.no, 10) || 0) - (parseInt(a.no, 10) || 0); });
     var ed = NH.canEdit(), total = list.reduce(function (s, x) { return s + x.total; }, 0);
     var h = '<div class="row" style="margin-bottom:12px"><input class="inp" id="qsearch" type="search" placeholder="Search number, client, sales person…" value="' + esc(filter.q) + '" style="min-width:220px;flex:1;max-width:320px"><select class="sel" id="qfstatus"><option value="">All statuses</option>' + ['Open', 'Won', 'Lost'].map(function (s) { return '<option' + (filter.status === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select><span class="note">' + list.length + ' quotations · PKR ' + fmt(total) + '</span></div>';
     if (!saved().length) h += '<div class="card empty"><b>No saved quotations yet.</b><br>Fill in a quotation and press Save. It will appear here for everyone on your team.</div>';
     else if (!list.length) h += '<div class="card empty">No quotations match.</div>';
     else h += '<div class="tw"><table><thead><tr><th>No.</th><th>Date</th><th>Client</th><th>Sales person</th><th class="r">Total (PKR)</th><th>Status</th><th>Follow-up</th><th></th></tr></thead><tbody>' + list.map(function (x) {
-      return '<tr><td><b>#' + esc(x.no) + '</b></td><td class="num" style="white-space:nowrap">' + esc(dmy(x.date)) + '</td><td>' + esc(x.client || '—') + (x.contact ? '<div class="mono muted">' + esc(x.contact) + '</div>' : '') + '</td><td>' + esc(x.sales) + '</td><td class="r">' + fmt(x.total) + '</td><td>' +
-        (ed ? '<select class="sel" data-qstatus="' + esc(x.no) + '" style="padding:4px 8px">' + ['Open', 'Won', 'Lost'].map(function (s) { return '<option' + (x.status === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>' : '<span class="pill p-' + esc(x.status) + '">' + esc(x.status) + '</span>') +
+      return '<tr><td><b>#' + esc(x.no) + '</b></td><td class="num" style="white-space:nowrap">' + esc(dmy(x.date)) + '</td><td>' + esc(x.client || '—') + dealerTag(x.dealer_id) + (x.contact ? '<div class="mono muted">' + esc(x.contact) + '</div>' : '') + '</td><td>' + esc(x.sales) + '</td><td class="r">' + fmt(x.total) + '</td><td>' +
+        (ed ? '<select class="sel" data-qstatus="' + esc(x.no) + '" style="padding:4px 8px">' + ['Open', 'Won', 'Lost'].map(function (s) { return '<option' + (x.status === s ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>' : '<span class="pill p-' + esc(x.status) + '">' + esc(x.status) + '</span>') + qBadge(x) +
         '</td><td>' + (x.status !== 'Open' ? '<span class="muted">–</span>' : ed ? '<input type="date" class="inp" data-qfollow="' + esc(x.no) + '" value="' + esc(x.follow || '') + '" style="padding:4px 8px"' + (x.follow && x.follow < today() ? ' title="Overdue"' : '') + '>' : esc(x.follow ? dmy(x.follow) : '–')) + '</td><td style="white-space:nowrap"><button class="btn sm" data-qopen="' + esc(x.no) + '">Open</button> ' + (ed ? (confirmDel === x.no ? '<button class="btn sm danger" data-qdel="' + esc(x.no) + '">Delete?</button> <button class="btn sm" data-qcancel>No</button>' : '<button class="btn sm danger" data-qask="' + esc(x.no) + '">Delete</button>') : '') + '</td></tr>';
     }).join('') + '</tbody></table></div>';
     $('q-list').innerHTML = h;
@@ -173,7 +188,8 @@
       refresh();
     });
     FIELDS.forEach(function (k) { $('f_' + k).addEventListener('input', function (e) { S[k] = e.target.value; refresh(); }); });
-    $('f_status').addEventListener('change', function (e) { S.status = e.target.value; persist(); });
+    $('f_status').addEventListener('change', function (e) { S.status = e.target.value; statusFields(); persist(); });
+    $('f_reason').addEventListener('change', function (e) { S.lost_reason = e.target.value; persist(); });
     $('items').addEventListener('input', function (e) {
       var f = e.target.getAttribute('data-f'); if (!f) return;
       var box = e.target.closest('.item'), it = S.items[+box.getAttribute('data-k')];
@@ -220,6 +236,10 @@
       var no = e.target.getAttribute('data-qstatus'); if (no == null) return;
       var q = saved().filter(function (x) { return x.no === no; })[0]; if (!q) return;
       var c = JSON.parse(JSON.stringify(q)); c.status = e.target.value;
+      if (c.status === 'Lost') { var rs = NH.askLost(); if (rs == null) { renderList(); return; } c.lost_reason = rs; }
+      else c.lost_reason = '';
+      if (c.status === 'Won') { var so = NH.askSO(); if (so == null) { renderList(); return; } if (so) c.so = so; }
+      if (c.status === 'Open' && !c.expiry) c.expiry = NH.addDays(today(), 14);
       put(c).then(function () { toast('#' + no + ' marked ' + c.status); return NH.reload(); }, function () { toast('Could not update status'); });
     });
     $('q-list').addEventListener('input', function (e) {

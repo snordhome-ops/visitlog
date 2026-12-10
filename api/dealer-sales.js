@@ -15,20 +15,21 @@ module.exports = async (req, res) => {
     if (req.method === 'POST') {
       const b = req.body || {}, period = str(b.period, 40), list = Array.isArray(b.rows) ? b.rows.slice(0, 1000) : [];
       if (!period || !list.length) return res.status(400).json({ error: 'period and rows required' });
-      const rows = [];
+      const rows = [], now = Date.now();
       for (const r of list) {
         const name = str(r && r.customer_name, 200); if (!name) continue;
-        rows.push({ id: rid(), period, customer_code: str(r.customer_code, 40), customer_name: name, dealer_id: str(r.dealer_id, 60), ignored: r.ignored ? 1 : 0, auto: r.auto ? 1 : 0,
-          orders: Math.max(0, num(r.orders)), sales: num(r.sales), profit: num(r.profit), open_orders: num(r.open_orders), created: Date.now() });
+        rows.push({ id: rid(), period, customer_code: str(r.customer_code, 40), customer_name: name, dealer_id: str(r.dealer_id, 60), ignored: r.ignored ? 1 : 0, direct: r.direct ? 1 : 0, auto: r.auto ? 1 : 0,
+          orders: Math.max(0, num(r.orders)), sales: num(r.sales), profit: num(r.profit), open_orders: num(r.open_orders), created: now });
       }
       if (!rows.length) return res.status(400).json({ error: 'no valid rows' });
-      if (b.replace) await sb('dealer_sales?period=eq.' + encodeURIComponent(period), { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+      // insert first, then remove the older rows of this period, so a failed import never leaves the period empty
       await sb('dealer_sales', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(rows) });
+      if (b.replace) await sb('dealer_sales?period=eq.' + encodeURIComponent(period) + '&created=lt.' + now, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
       return res.status(200).json({ ok: true, count: rows.length });
     }
     if (req.method === 'PUT') {
       const b = req.body || {}; if (!id) return res.status(400).json({ error: 'id required' });
-      const patch = { dealer_id: str(b.dealer_id, 60), ignored: b.ignored ? 1 : 0, auto: b.auto ? 1 : 0 };
+      const patch = { dealer_id: str(b.dealer_id, 60), ignored: b.ignored ? 1 : 0, direct: b.direct ? 1 : 0, auto: b.auto ? 1 : 0 };
       await sb('dealer_sales?id=eq.' + encodeURIComponent(id), { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify(patch) });
       return res.status(200).json({ ok: true });
     }

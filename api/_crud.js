@@ -13,6 +13,8 @@ function build(schema, o) {
         const s = v == null ? '' : String(v).slice(0, 10);
         row[c] = /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
         if (f.req && !row[c]) return null;
+      } else if (f.type === 'num') {
+        const n = Number(v); row[c] = isFinite(n) ? Math.max(0, Math.min(Math.round(n), 1e11)) : 0;
       } else if (f.type === 'int') {
         const n = parseInt(v, 10); row[c] = isNaN(n) ? 0 : Math.max(0, Math.min(n, 1e6));
       } else {

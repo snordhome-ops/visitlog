@@ -90,3 +90,7 @@ Quotations → **Import PDF**. Choose a Nord Home quotation PDF (made by this ap
 3. Dealers → **Dashboard** is the new first tab. Dealers → **Sales** → "Load sales from your sheet" loads the ERP customers; link each to a dealer with the dropdown. Later months: export the ERP report as CSV and use "Import CSV…".
 4. Visit form and Quotation editor now have a dealer dropdown. Linked visits/quotes show on the dealer card.
 5. Samples is split into sub-tabs: To be sent, Needs update, In transit / returns, Delivered, Stock.
+
+## Version 6 (business rules)
+1. **Re-run `supabase.sql`** (adds `dealer_sales.direct` and the `targets` table) and redeploy. 11 of 12 routes used on Vercel Hobby.
+2. Read `PROJECT_GUIDE.md` → "Business rules" for stages, tiers, targets, quotation rules.
