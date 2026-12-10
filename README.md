@@ -83,3 +83,10 @@ Quotations → **Import PDF**. Choose a Nord Home quotation PDF (made by this ap
 - Forgot password: reset it in Supabase under Authentication > Users.
 - Backups: "Download Excel (CSV)" on the Visits page exports every visit. Supabase can also export both tables.
 - Standard terms and conditions for quotations are in `public/quote.js` (`var TERMS`).
+
+## Version 5 (dealer sales, dealer links, dashboard)
+1. **Re-run `supabase.sql`** in Supabase → SQL Editor (safe to run again). It adds `visits.dealer_id` and the `dealer_sales` table. Visits will not save until this is done.
+2. Redeploy to Vercel (adds the `api/dealer-sales.js` route; 10 of 12 routes used on Hobby).
+3. Dealers → **Dashboard** is the new first tab. Dealers → **Sales** → "Load sales from your sheet" loads the ERP customers; link each to a dealer with the dropdown. Later months: export the ERP report as CSV and use "Import CSV…".
+4. Visit form and Quotation editor now have a dealer dropdown. Linked visits/quotes show on the dealer card.
+5. Samples is split into sub-tabs: To be sent, Needs update, In transit / returns, Delivered, Stock.

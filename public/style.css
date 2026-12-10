@@ -288,3 +288,14 @@ tr[data-dx]:hover td{background:var(--surface2)}
 }
 a.btn{text-decoration:none;color:var(--ink);display:inline-block}
 a.btn.primary{color:var(--btn-ink)}
+
+/* v5: dealer dashboard, sales, sample sub-tabs */
+.bar.w{grid-template-columns:minmax(90px,170px) 1fr 52px}
+.chips.sub{margin-bottom:14px}
+.chips.sub .cp b{margin-left:4px;font-weight:650}
+.tile.tb{text-align:left;cursor:pointer;font:inherit;color:inherit}
+.tile.tb:hover{border-color:var(--accent)}
+td.neg{color:var(--bad)}
+.tabs{overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{white-space:nowrap;flex:0 0 auto}

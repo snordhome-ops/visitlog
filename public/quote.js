@@ -27,7 +27,7 @@
     saved().forEach(function (q) { var x = parseInt(q.no, 10); if (x && x > n) n = x; });
     return String(n + 1);
   }
-  function newQuote() { return { no: nextNo(), date: today(), client: '', contact: '', sales: defaults.sales, scontact: defaults.scontact, items: [blankItem()], freight: '', discp: '', discount: '', advance: '', terms: TERMS, status: 'Open', follow: '', vid: '' }; }
+  function newQuote() { return { no: nextNo(), date: today(), client: '', contact: '', sales: defaults.sales, scontact: defaults.scontact, items: [blankItem()], freight: '', discp: '', discount: '', advance: '', terms: TERMS, status: 'Open', follow: '', vid: '', dealer_id: '' }; }
   function totals() {
     var sales = 0, ret = 0; S.items.forEach(function (i) { var v = lineTotal(i); if (v < 0) ret -= v; else sales += v; });
     var sub = sales - ret, dpPct = sub > 0 ? pct(S.discp) : 0, dpAmt = sub * dpPct / 100;
@@ -48,7 +48,7 @@
       '<label class="field">Quotation / Invoice no.<input id="f_no" inputmode="numeric"></label><label class="field">Date<input id="f_date" type="date"></label>' +
       '<label class="field">Client name<input id="f_client" autocomplete="off"></label><label class="field">Client contact no.<input id="f_contact" inputmode="tel"></label>' +
       '<label class="field">Sales person<input id="f_sales"></label><label class="field">Sales person contact<input id="f_scontact" inputmode="tel"></label>' +
-      '<label class="field w">Status<select id="f_status"><option>Open</option><option>Won</option><option>Lost</option></select></label></div></section>' +
+      '<label class="field" id="f_dealer_w">Dealer<select id="f_dealer"></select></label><label class="field w">Status<select id="f_status"><option>Open</option><option>Won</option><option>Lost</option></select></label></div></section>' +
       '<section class="card"><h2>Items</h2><div id="items" style="display:flex;flex-direction:column;gap:10px"></div><div style="margin-top:10px"><button class="btn" id="bAdd">+ Add item</button></div>' +
       '<p class="note" style="margin-top:8px">Qty × Rate gives the price. If Rate is empty, Unit Price is used. Choose Return for returned goods: they are deducted from the total, and the quotation shows a refund if the client is owed money.</p>' +
       '<datalist id="dl_p"></datalist><datalist id="dl_u"><option>Sheet</option><option>Pcs</option><option>Set</option><option>Meter</option><option>Roll</option><option>Box</option><option>Delivered</option><option>Return</option></datalist></section>' +
@@ -119,7 +119,14 @@
   function fileName() { return ('Quotation ' + (S.no || '') + ' - ' + (S.client || 'Client') + ' - ' + dmy(S.date)).replace(/[\\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim(); }
   function persist() { store('draft', S); defaults = { sales: S.sales, scontact: S.scontact }; store('defaults', defaults); }
   function refresh() { renderSheet(); persist(); }
-  function fillForm() { FIELDS.forEach(function (k) { $('f_' + k).value = S[k] || ''; }); $('f_status').value = S.status || 'Open'; }
+  function dealerOpts() {
+    var el = $('f_dealer'); if (!el) return;
+    var L = (NH.state.dealers || []).slice().sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+    $('f_dealer_w').hidden = !L.length;
+    el.innerHTML = '<option value="">— not linked to a dealer —</option>' + L.map(function (d) { return '<option value="' + NH.esc(d.id) + '">' + NH.esc(d.name) + '</option>'; }).join('');
+    el.value = S && S.dealer_id && L.some(function (d) { return d.id === S.dealer_id; }) ? S.dealer_id : '';
+  }
+  function fillForm() { FIELDS.forEach(function (k) { $('f_' + k).value = S[k] || ''; }); $('f_status').value = S.status || 'Open'; dealerOpts(); }
   function products() {
     var prods = {}; saved().concat([S]).forEach(function (q) { (q.items || []).forEach(function (i) { if (i.p) prods[i.p] = 1; }); });
     $('dl_p').innerHTML = Object.keys(prods).map(function (p) { return '<option value="' + esc(p) + '">'; }).join('');
@@ -159,6 +166,12 @@
   }
 
   function wire() {
+    $('f_dealer').addEventListener('change', function (e) {
+      S.dealer_id = e.target.value;
+      var d = (NH.state.dealers || []).filter(function (x) { return x.id === e.target.value; })[0];
+      if (d && !String(S.client || '').trim()) { S.client = d.name; $('f_client').value = d.name; if (!S.contact && d.phone) { S.contact = d.phone; $('f_contact').value = d.phone; } }
+      refresh();
+    });
     FIELDS.forEach(function (k) { $('f_' + k).addEventListener('input', function (e) { S[k] = e.target.value; refresh(); }); });
     $('f_status').addEventListener('change', function (e) { S.status = e.target.value; persist(); });
     $('items').addEventListener('input', function (e) {
@@ -336,10 +349,10 @@ function buildXlsx(logoBytes){
   NH.quote = {
     init: init,
     show: function () { perms(); products(); renderSheet(); if (tab === 'list') renderList(); },
-    dataChanged: function () { var c = $('qcount'); if (c) c.textContent = saved().length ? '(' + saved().length + ')' : ''; perms(); products(); if (tab === 'list' && NH.state.view === 'quotes') renderList(); },
+    dataChanged: function () { if (S && document.activeElement !== $('f_dealer')) dealerOpts(); var c = $('qcount'); if (c) c.textContent = saved().length ? '(' + saved().length + ')' : ''; perms(); products(); if (tab === 'list' && NH.state.view === 'quotes') renderList(); },
     openNo: function (no) { var q = saved().filter(function (x) { return x.no === no; })[0]; if (!q) return; S = JSON.parse(JSON.stringify(q)); delete S.total; delete S.updated; NH.go('quotes'); fillForm(); renderItems(); refresh(); setTab('edit'); window.scrollTo(0, 0); },
     fromVisit: function (v) {
-      S = newQuote(); S.vid = v.id || ''; S.client = v.client || ''; S.contact = v.phone || ''; if (v.salesperson) S.sales = v.salesperson; if (v.interest) S.items[0].p = v.interest;
+      S = newQuote(); S.vid = v.id || ''; S.dealer_id = v.dealer_id || ''; S.client = v.client || ''; S.contact = v.phone || ''; if (v.salesperson) S.sales = v.salesperson; if (v.interest) S.items[0].p = v.interest;
       fillForm(); renderItems(); refresh(); setTab('edit'); NH.go('quotes'); toast('New quotation #' + S.no + ' for ' + S.client);
     }
   };

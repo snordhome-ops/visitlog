@@ -5,7 +5,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var STATUSES = NHS.names;
   var ARCH = ['', 'Yes', 'No', 'Designer', 'Carpenter'];
-  var state = NH.state = { visits: [], quotes: [], stock: [], vlimit: 100, dealers: [], activity: [], dispatches: [], catalog: [], dealersErr: false, loaded: false, view: 'dashboard', range: 30, period: 'day', date: today(), filter: { q: '', sp: '', status: '', month: '' }, editing: null, confirmDel: null };
+  var state = NH.state = { visits: [], quotes: [], stock: [], vlimit: 100, dealers: [], sales: [], salesOk: false, activity: [], dispatches: [], catalog: [], dealersErr: false, loaded: false, view: 'dashboard', range: 30, period: 'day', date: today(), filter: { q: '', sp: '', status: '', month: '' }, editing: null, confirmDel: null };
 
   /* ---------- helpers ---------- */
   function pad(n) { return String(n).padStart(2, '0'); }
@@ -147,11 +147,11 @@
 
   function load() {
     var soft = function (p) { return p.catch(function (er) { if (er && er.message === 'auth') throw er; return null; }); };
-    return Promise.all([api('GET', '/api/visits'), api('GET', '/api/quotations'), soft(api('GET', '/api/dealers')), soft(api('GET', '/api/dealer-activity')), soft(api('GET', '/api/dispatches')), soft(api('GET', '/api/catalog')), soft(api('GET', '/api/stock'))]).then(function (r) {
+    return Promise.all([api('GET', '/api/visits'), api('GET', '/api/quotations'), soft(api('GET', '/api/dealers')), soft(api('GET', '/api/dealer-activity')), soft(api('GET', '/api/dispatches')), soft(api('GET', '/api/catalog')), soft(api('GET', '/api/stock')), soft(api('GET', '/api/dealer-sales'))]).then(function (r) {
       state.visits = r[0].map(function (x) { x.status = x.status || 'Visit only'; return x; });
       state.quotes = r[1];
       state.dealersErr = !(r[2] && r[3] && r[4] && r[5]);
-      state.dealers = r[2] || []; state.activity = r[3] || []; state.dispatches = r[4] || []; state.catalog = r[5] || []; state.stock = r[6] || []; state.stockOk = !!r[6];
+      state.dealers = r[2] || []; state.activity = r[3] || []; state.dispatches = r[4] || []; state.catalog = r[5] || []; state.stock = r[6] || []; state.stockOk = !!r[6]; state.sales = r[7] || []; state.salesOk = !!r[7];
       var first = !state.loaded; state.loaded = true;
       if (first && state.visits.length && !state.visits.some(function (v) { return v.date === state.date; })) state.date = state.visits.reduce(function (m, v) { return v.date > m ? v.date : m; }, '');
       if (NH.quote) NH.quote.dataChanged();
@@ -347,6 +347,12 @@
     $('v-visits').innerHTML = h;
   }
 
+  /* dealer dropdown used in the visit form (the quotation editor has its own copy in quote.js) */
+  function dealerSelect(cur) {
+    if (!state.dealers.length) return '';
+    var list = state.dealers.slice().sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+    return '<label class="field">Linked dealer<select id="f-dealer_id"><option value="">— not linked —</option>' + list.map(function (d) { return '<option value="' + esc(d.id) + '"' + (d.id === cur ? ' selected' : '') + '>' + esc(d.name) + '</option>'; }).join('') + '</select></label>';
+  }
   /* visit dialog */
   function openVisit(v) {
     var e = v || null, f = e || { date: state.view === 'report' ? state.date : today(), status: 'Visit only' };
@@ -356,7 +362,7 @@
     var dl = function (id, k) { return '<datalist id="' + id + '">' + uniq(k).map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>'; };
     $('vdlg').innerHTML = '<div class="dh"><h2 id="vdlgT">' + (e ? 'Edit visit' : 'New visit') + '</h2><button type="button" data-closedlg aria-label="Close">×</button></div><div class="db"><form id="vform" autocomplete="off"><div class="form">' +
       '<label class="field">Date<input type="date" id="f-date" required value="' + esc(f.date) + '"></label>' + inp('client', 'Client name *', f.client, 'required') + inp('phone', 'Mobile number', f.phone, 'inputmode="tel"') + inp('location', 'Location / area', f.location, 'list="dl-loc"') + inp('reference', 'Reference (who referred)', f.reference, 'list="dl-ref"') +
-      '<label class="field">Architect / designer<select id="f-architect">' + sel(ARCH, f.architect || '') + '</select></label>' + inp('dealer', 'Dealer / firm', f.dealer) + inp('salesperson', 'Sales person', f.salesperson, 'list="dl-sp"') +
+      '<label class="field">Architect / designer<select id="f-architect">' + sel(ARCH, f.architect || '') + '</select></label>' + dealerSelect(f.dealer_id) + inp('dealer', 'Dealer / firm (text)', f.dealer) + inp('salesperson', 'Sales person', f.salesperson, 'list="dl-sp"') +
       '<label class="field">Status<select id="f-status">' + statusOptions(f.status || 'Visit only') + '</select></label>' +
       '<label class="field full">Products / sheets of interest<input id="f-interest" placeholder="e.g. NH-2112, NH-4601, Striped Cheva" value="' + esc(f.interest || '') + '"></label>' +
       '<label class="field full">Remarks<textarea id="f-remarks" placeholder="Payment received, samples issued, call back date…">' + esc(f.remarks || '') + '</textarea></label></div>' +
@@ -416,11 +422,16 @@
   document.addEventListener('input', function (e) {
     if (e.target.id === 'q') { state.filter.q = e.target.value; renderVisits(); var q = $('q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
   });
+  document.addEventListener('change', function (e) {
+    if (e.target.id !== 'f-dealer_id') return;
+    var t = $('f-dealer'), d = state.dealers.filter(function (x) { return x.id === e.target.value; })[0];
+    if (d && t && !t.value.trim()) t.value = d.name;
+  });
   document.addEventListener('submit', function (e) {
     if (e.target.id !== 'vform') return;
     e.preventDefault();
     function g(id) { return $('f-' + id).value.trim(); }
-    var rec = { date: g('date'), client: g('client'), phone: g('phone'), location: g('location'), reference: g('reference'), architect: g('architect'), dealer: g('dealer'), salesperson: g('salesperson'), status: g('status'), interest: g('interest'), remarks: g('remarks') };
+    var rec = { date: g('date'), client: g('client'), phone: g('phone'), location: g('location'), reference: g('reference'), architect: g('architect'), dealer: g('dealer'), dealer_id: $('f-dealer_id') ? $('f-dealer_id').value : ((state.editing && (state.visits.filter(function (v) { return v.id === state.editing; })[0] || {}).dealer_id) || ''), salesperson: g('salesperson'), status: g('status'), interest: g('interest'), remarks: g('remarks') };
     if (!rec.client || !rec.date) return;
     var btn = $('vsave'); btn.disabled = true;
     var p;
