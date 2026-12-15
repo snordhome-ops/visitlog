@@ -107,3 +107,6 @@ Four screens instead of five tabs: **Today**, **Dealers**, **Leads & quotes**, *
 - Visit form: only the basics show first; tap "More details" for date, area, reference, architect and products. Lead temperature is one tap (Hot / Warm / Cold).
 - Dealer tiers are now called Key, Regular and Prospect.
 Just redeploy; no need to re-run the SQL if you ran v7's.
+
+## v8.1 – Follow-ups page
+Dealers → **Follow-ups** is now a working page: search a dealer, log the conversation right there (call / WhatsApp / visit, outcome, note, next date), see ongoing follow-ups grouped Overdue / Today / Next 7 days / Later / No date, and a feed of recent conversations. The **+ Add → Log a conversation** button opens it. No database changes.

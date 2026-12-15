@@ -62,7 +62,7 @@
   var dl = $('adlg');
   function menu() {
     dl.innerHTML = '<div class="dh"><h2>Add</h2><button type="button" data-add="close" aria-label="Close">×</button></div><div class="db addm">' +
-      [['visit', 'New visit', 'A walk-in client at the showroom'], ['follow', 'Log a follow-up', 'You called or met a dealer'], ['quote', 'New quotation', 'Start a quotation'], ['sample', 'Send samples', 'Record a sample dispatch to a dealer']].map(function (x) {
+      [['visit', 'New visit', 'A walk-in client at the showroom'], ['follow', 'Log a conversation', 'You called, messaged or met a dealer'], ['quote', 'New quotation', 'Start a quotation'], ['sample', 'Send samples', 'Record a sample dispatch to a dealer']].map(function (x) {
         return '<button type="button" class="am" data-add="' + x[0] + '"><b>' + x[1] + '</b><span>' + x[2] + '</span></button>';
       }).join('') + '</div>';
     if (!dl.open) dl.showModal();
@@ -86,7 +86,8 @@
       if (v === 'menu') menu(); else if (v === 'close') dl.close();
       else if (v === 'visit') { dl.close(); NH.openVisit(null); }
       else if (v === 'quote') { dl.close(); NH.quote.create(); }
-      else if ((v === 'follow' || v === 'sample')) { if (!S.dealers.length) { dl.close(); NH.toast('Add dealers first on the Dealers screen.'); } else pick(v); }
+      else if (v === 'follow') { dl.close(); NH.dealers.setTab('fu'); NH.go('dealers'); }
+      else if (v === 'sample') { if (!S.dealers.length) { dl.close(); NH.toast('Add dealers first on the Dealers screen.'); } else pick(v); }
       return;
     }
     var n = e.target.closest('#nav a[data-v="dealers"], #mobnav a[data-v="dealers"]');

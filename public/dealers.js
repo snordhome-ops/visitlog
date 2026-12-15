@@ -14,7 +14,7 @@
   var DKINDS = ['Full set', 'Partial', 'Update (new samples)'];
   var DSTAT = ['To be sent', 'Sent', 'Delivered', 'Returned'];
   var METHODS = ['By hand', 'Courier', 'Delivered at warehouse', 'Collected by dealer'];
-  var ST = { af: { p: '30', from: '', to: '', owner: '', tier: '', q: '', sort: 'count' }, alimit: 100, hf: 'all', hk: '', tab: 'list', page: null, backTo: '', stab: 'send', period: '', sf: '', sq: '', sdone: 50, tab0: 1, f: { q: '', type: '', stage: '', owner: '', flag: '' }, sort: 'name', dtab: 'fu', qf: '', limit: 50, mode: '', id: null, editDisp: null, prefill: null, order: [], queue: [], uploading: false };
+  var ST = { af: { p: '30', from: '', to: '', owner: '', tier: '', q: '', sort: 'count' }, alimit: 100, hf: 'all', hk: '', tab: 'list', fuAll: {}, page: null, backTo: '', stab: 'send', period: '', sf: '', sq: '', sdone: 50, tab0: 1, f: { q: '', type: '', stage: '', owner: '', flag: '' }, sort: 'name', dtab: 'fu', qf: '', limit: 50, mode: '', id: null, editDisp: null, prefill: null, order: [], queue: [], uploading: false };
 
   function stagePill(s) { return '<span class="pill g-' + (STAGE_G[s] || 'visit') + '">' + e(s || 'Lead') + '</span>'; }
   function phoneOf(x) { var m = /(\+?\d[\d\s\-()]{8,}\d)/.exec(String(x || '')); return m ? m[1].replace(/[^\d+]/g, '') : ''; }
@@ -216,7 +216,7 @@
     if (!S.dealers.length) {
       el.innerHTML = h + '<div class="card empty"><b>No dealers saved yet.</b><br>' + (ed ? 'Load the ' + 50 + ' dealers from your July sheet (with their follow-up dates and samples), or add your first dealer.<div class="row" style="justify-content:center;margin-top:14px"><button class="btn primary" data-dx="seed">Load existing dealers</button><button class="btn" data-dx="newdealer">Add a dealer</button></div>' : 'Ask an editor to add dealers.') + '</div>'; return;
     }
-    if (!rd) h += '<div class="tabs" role="tablist">' + [['list', 'Dealers'], ['fu', 'To do' + (st.overdue ? ' (' + st.overdue + ')' : '')], ['samples', 'Samples' + (st.tosend ? ' (' + st.tosend + ')' : '')], ['catalog', 'Catalog']].map(function (t) { return '<button role="tab" data-dx="tab" data-id="' + t[0] + '" class="' + (ST.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div>';
+    if (!rd) h += '<div class="tabs" role="tablist">' + [['list', 'Dealers'], ['fu', 'Follow-ups' + (st.overdue ? ' (' + st.overdue + ')' : '')], ['samples', 'Samples' + (st.tosend ? ' (' + st.tosend + ')' : '')], ['catalog', 'Catalog']].map(function (t) { return '<button role="tab" data-dx="tab" data-id="' + t[0] + '" class="' + (ST.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div>';
     h += ST.tab === 'fu' ? tabFollow() : ST.tab === 'samples' ? tabSamples() : ST.tab === 'catalog' ? tabCatalog() : ST.tab === 'sales' ? tabSales() : ST.tab === 'activity' ? tabActivity() : ST.tab === 'list' ? tabList(st) : tabDash(st);
     el.innerHTML = h;
     if (ST.tab === 'dash') drawDash();
@@ -269,6 +269,26 @@
     else h += '<p class="note" style="margin-top:8px">' + list.length + ' of ' + S.dealers.length + ' dealers. Click a dealer to log a follow-up, see samples, visits and quotations.</p>';
     return h;
   }
+  function flResults(q) {
+    q = (q || '').toLowerCase(); var L = S.dealers.filter(function (d) { return d.stage !== 'Inactive' && (!q || (d.name + ' ' + (d.city || '') + ' ' + (d.contact || '')).toLowerCase().indexOf(q) >= 0); }).sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; }).slice(0, 6);
+    return L.length ? L.map(function (d) { return '<button type="button" class="am" data-dx="flpick" data-id="' + e(d.id) + '"><b>' + e(d.name) + '</b><span>' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</span></button>'; }).join('') : '<p class="muted">No dealer found.</p>';
+  }
+  function logCard() {
+    var d = ST.flog && dealer(ST.flog), v;
+    if (!NH.canEdit()) return '';
+    if (!d) return '<div class="card"><h2>Log a conversation <small>who did you speak to?</small></h2><input class="inp" id="fl-q" type="search" placeholder="Search dealer name, city or contact…" autocomplete="off" style="width:100%"><div class="apl" id="fl-res">' + flResults('') + '</div></div>';
+    v = DV[d.id]; var a0 = v.A[0];
+    return '<div class="card"><h2>Log a conversation <small>' + e(d.name) + '</small> <button type="button" class="btn sm" data-dx="flclear">Change dealer</button></h2><div class="ctx"><div class="row">' + callBtns(d.phone) + stagePill(stg(d)) + '<span class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</span></div><div style="margin-top:6px">' + (v.last ? 'Last contact <b>' + e(ago(v.last)) + '</b>' + (a0 ? ' · ' + outChip(a0.outcome) + ' ' + e(String(a0.note || '').replace(/^Imported from sheet:? ?/, '').slice(0, 140)) : '') : 'No contact logged yet') + '</div></div>' + logForm(d, v) + '</div>';
+  }
+  function feed() {
+    var L = (S.activity || []).slice().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (b.created || 0) - (a.created || 0); }).filter(function (a) { return a.kind !== 'Note' || a.note; });
+    if (ST.f.owner) L = L.filter(function (a) { return NH.spKey(a.by_person) === ST.f.owner.toLowerCase(); });
+    var n = ST.fl || 12; L = L.slice(0, n + 1); var more = L.length > n; L = L.slice(0, n);
+    return '<h3 class="gh" style="margin-top:22px">Recent conversations</h3>' + (L.length ? '<div class="card" style="padding:6px 18px">' + L.map(function (a) {
+      var d = dealer(a.dealer_id); if (!d) return '';
+      return '<div class="td" data-dx="open" data-id="' + e(d.id) + '"><div class="tdm"><b>' + e(d.name) + '</b> <span class="muted">· ' + e(a.kind || '') + (a.by_person ? ' · ' + e(a.by_person) : '') + '</span><div class="muted">' + e(String(a.note || a.next_step || '').replace(/^Imported from sheet:? ?/, '').slice(0, 160)) + '</div></div><div class="tdr">' + (a.outcome ? outChip(a.outcome) : '') + '<div class="muted">' + e(dd(a.date)) + '</div></div><div class="tdb">' + (a.next_follow ? '<span class="muted">Next</span> ' + fuChip(a.next_follow) : '') + '</div></div>';
+    }).join('') + '</div>' + (more ? '<div style="margin-top:10px"><button class="btn sm" data-dx="flmore">Show more</button></div>' : '') : '<div class="card empty">No conversations logged yet.</div>');
+  }
   function tabFollow() {
     var t = T(), wk = NH.addDays(t, 7), g = { o: [], t: [], w: [], l: [], n: [] }, f = ST.f, ed = NH.canEdit();
     queue().forEach(function (it) {
@@ -280,7 +300,7 @@
     g.o.sort(by); g.t.sort(by); g.w.sort(by); g.l.sort(by);
     g.n.sort(function (a, b) { return (a.last || '') < (b.last || '') ? -1 : 1; });
     var P = [['o', 'Overdue', 'bad'], ['t', 'Today', 'warn'], ['w', 'Next 7 days', 'info'], ['l', 'Later', ''], ['n', 'No date set', '']];
-    var h = '<div class="row" style="margin-bottom:12px"><select class="sel" id="down"><option value="">All owners</option>' + ownerList().map(function (x) { return '<option' + (x === f.owner ? ' selected' : '') + '>' + e(x) + '</option>'; }).join('') + '</select><div class="chips" style="margin:0"><button class="cp' + (!ST.qf ? ' on' : '') + '" data-dx="qf" data-id="">All</button>' + P.map(function (x) { return '<button class="cp' + (ST.qf === x[0] ? ' on' : '') + '" data-dx="qf" data-id="' + x[0] + '">' + x[1] + ' · ' + g[x[0]].length + '</button>'; }).join('') + '</div>' + (ed && g.n.length ? '<button class="btn sm" data-dx="sched">Schedule undated…</button>' : '') + '</div>';
+    var h = logCard() + '<h3 class="gh" style="margin-top:18px">Ongoing follow-ups</h3><div class="row" style="margin-bottom:12px"><select class="sel" id="down"><option value="">All owners</option>' + ownerList().map(function (x) { return '<option' + (x === f.owner ? ' selected' : '') + '>' + e(x) + '</option>'; }).join('') + '</select><div class="chips" style="margin:0"><button class="cp' + (!ST.qf ? ' on' : '') + '" data-dx="qf" data-id="">All</button>' + P.map(function (x) { return '<button class="cp' + (ST.qf === x[0] ? ' on' : '') + '" data-dx="qf" data-id="' + x[0] + '">' + x[1] + ' · ' + g[x[0]].length + '</button>'; }).join('') + '</div>' + (ed && g.n.length ? '<button class="btn sm" data-dx="sched">Schedule undated…</button>' : '') + '</div>';
     function card(it) {
       var od = it.date && it.date < t, cls = od ? ' late' : it.date === t ? ' today' : '', b = callBtns(it.phone);
       if (it.kind === 'dealer') b += (ed ? '<button class="btn sm primary" data-dx="log" data-id="' + e(it.id) + '">Log</button> <button class="btn sm" data-dx="nf" data-id="' + e(it.id) + '" data-n="7" title="Move the next follow-up to a week from today">+1 week</button> ' : '');
@@ -291,10 +311,10 @@
     var any = false;
     P.forEach(function (x) {
       if (ST.qf && ST.qf !== x[0] || !g[x[0]].length) return; any = true;
-      h += '<h3 class="gh' + (x[2] ? ' ' + x[2] : '') + '">' + x[1] + ' <span class="muted">(' + g[x[0]].length + ')</span></h3><div class="rows">' + g[x[0]].map(card).join('') + '</div>';
+      h += '<h3 class="gh' + (x[2] ? ' ' + x[2] : '') + '">' + x[1] + ' <span class="muted">(' + g[x[0]].length + ')</span></h3><div class="rows">' + (function () { var k = x[0], cap = (k === 'l' || k === 'n') && !ST.fuAll[k] && !ST.qf && g[k].length > 6; return g[k].slice(0, cap ? 6 : 999).map(card).join('') + (cap ? '<div style="padding:10px 4px"><button class="btn sm" data-dx="fuall" data-id="' + k + '">Show all ' + g[k].length + '</button></div>' : ''); })() + '</div>';
     });
     if (!any) h += '<div class="card empty">Nothing here. ' + (ST.qf ? 'Pick “All” to see every group.' : 'No follow-ups pending.') + '</div>';
-    return h;
+    return h + feed();
   }
   function dispRow(p, o) {
     var d = S.dealers.filter(function (x) { return x.id === p.dealer_id; })[0], ed = NH.canEdit();
@@ -750,7 +770,7 @@
       save('PUT', '/api/dealer-sales?id=' + encodeURIComponent(r.id), Object.assign({}, r, { dealer_id: ign || dir ? '' : t.value, ignored: ign ? 1 : 0, direct: dir ? 1 : 0, auto: 0 }), ign ? 'Marked as internal' : dir ? 'Marked as a direct customer' : t.value ? 'Linked to ' + (dealer(t.value) || {}).name : 'Link removed');
     }
   });
-  document.addEventListener('input', function (x) { if (x.target.id === 'af-q') { ST.af.q = x.target.value; render(); var aq = $('af-q'); aq.focus(); aq.setSelectionRange(aq.value.length, aq.value.length); } if (x.target.id === 'sq') { ST.sq = x.target.value; render(); var q = $('sq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
+  document.addEventListener('input', function (x) { if (x.target.id === 'fl-q') { var fr = $('fl-res'); if (fr) fr.innerHTML = flResults(x.target.value); return; } if (x.target.id === 'af-q') { ST.af.q = x.target.value; render(); var aq = $('af-q'); aq.focus(); aq.setSelectionRange(aq.value.length, aq.value.length); } if (x.target.id === 'sq') { ST.sq = x.target.value; render(); var q = $('sq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
 
   function slots(n, start, per) {
     var out = [], d = NH.addDays(T(), start);
@@ -782,7 +802,7 @@
     if (ev.target.closest('a[href^="tel:"],a[href^="https://wa.me/"]')) return;
     var t = ev.target.closest('[data-dx]'); if (!t) return; var a = t.getAttribute('data-dx'), id = t.getAttribute('data-id');
     if (t.tagName === 'A') ev.preventDefault();
-    if (a === 'tab') { ST.tab = id; ST.page = null; var tv = RT.indexOf(id) >= 0 ? 'rdealers' : 'dealers'; if (S.view !== tv) NH.go(tv); else { render(); NH.rerouteBar(); } }
+    if (a === 'tab') { ST.tab = id; ST.page = null; ST.flog = null; var tv = RT.indexOf(id) >= 0 ? 'rdealers' : 'dealers'; if (S.view !== tv) NH.go(tv); else { render(); NH.rerouteBar(); } }
     else if (a === 'stab') { ST.tab = 'samples'; ST.stab = id; ST.page = null; if (S.view !== 'dealers') NH.go('dealers'); else render(); }
     else if (a === 'syncstage') { var stl = S.dealers.filter(function (d) { return d.stage !== 'Inactive' && d.stage !== DV[d.id].stage; }); var prs = Promise.resolve(); stl.forEach(function (d) { prs = prs.then(function () { return NH.api('PUT', '/api/dealers?id=' + encodeURIComponent(d.id), Object.assign({}, d, { stage: DV[d.id].stage })); }); }); prs.then(function () { NH.toast(stl.length + ' stages updated'); return NH.reload(); }, fail); }
     else if (a === 'tdel') { if (confirm('Delete this target?')) save('DELETE', '/api/targets?id=' + encodeURIComponent(id), null, 'Target deleted'); }
@@ -803,7 +823,11 @@
     else if (a === 'dback') { if (dlg().open) dlg().close(); ST.mode = ST.page ? 'detail' : ''; ST.id = ST.page; render(); }
     else if (a === 'pback') { var bt = ST.backTo; ST.page = null; ST.mode = ''; ST.id = null; ST.backTo = ''; if (bt) NH.go(bt); else render(); window.scrollTo(0, 0); }
     else if (a === 'dtab') { ST.dtab = id; render(); if (t.getAttribute('data-focus') && $('l-note')) $('l-note').focus(); }
-    else if (a === 'log') quickLog(id);
+    else if (a === 'log') { if (ST.tab === 'fu' && S.view === 'dealers' && !ST.page) { ST.flog = id; render(); var fq = $('l-note'); if (fq) { fq.scrollIntoView({ block: 'center' }); fq.focus(); } } else quickLog(id); }
+    else if (a === 'flpick') { ST.flog = id; ST.id = id; ST.mode = 'flog'; render(); var fn = $('l-note'); if (fn) fn.focus(); }
+    else if (a === 'flclear') { ST.flog = null; ST.id = ST.page || null; render(); }
+    else if (a === 'fuall') { ST.fuAll[id] = true; render(); }
+    else if (a === 'flmore') { ST.fl = (ST.fl || 12) + 20; render(); }
     else if (a === 'qf') { ST.qf = id; render(); }
     else if (a === 'pick') {
       var k = t.getAttribute('data-k'), pv = t.getAttribute('data-v'), inp = $(k);
@@ -864,9 +888,9 @@
     var g = function (k) { return $(k).value.trim(); }, btn = f.querySelector('button[type=submit]'); btn.disabled = true;
     var done = function (p) { p.then(null, function () { btn.disabled = false; }); };
     if (id === 'dlog') {
-      var d = dealer(ST.id), rec = { dealer_id: d.id, date: g('l-date'), kind: g('l-kind') || 'Call', outcome: g('l-out'), by_person: g('l-by'), note: g('l-note'), next_step: g('l-step'), next_follow: g('l-next') }, wasQuick = ST.mode === 'qlog';
+      var d = dealer(ST.flog || ST.id), rec = { dealer_id: d.id, date: g('l-date'), kind: g('l-kind') || 'Call', outcome: g('l-out'), by_person: g('l-by'), note: g('l-note'), next_step: g('l-step'), next_follow: g('l-next') }, wasQuick = ST.mode === 'qlog' && !ST.flog;
       if (!rec.note && !rec.outcome && !rec.next_step) { NH.toast('Add an outcome or a note first.'); btn.disabled = false; return; }
-      done(save('POST', '/api/dealer-activity', rec).then(function () { var d2 = dealer(d.id), st2 = raise(d2, 'Contacted'); if (rec.outcome === 'Ordered') st2 = raise(Object.assign({}, d2, { stage: st2 }), 'Active dealer'); return putDealer(d2, { next_follow: rec.next_follow, stage: st2 }, 'Follow-up saved'); }).then(function () { if (wasQuick) close(); }));
+      done(save('POST', '/api/dealer-activity', rec).then(function () { var d2 = dealer(d.id), st2 = raise(d2, 'Contacted'); if (rec.outcome === 'Ordered') st2 = raise(Object.assign({}, d2, { stage: st2 }), 'Active dealer'); return putDealer(d2, { next_follow: rec.next_follow, stage: st2 }, 'Follow-up saved'); }).then(function () { if (wasQuick) close(); if (ST.flog) { ST.flog = null; ST.id = ST.page || null; ST.mode = ST.page ? 'detail' : ''; render(); } }));
     } else if (id === 'dform') {
       var body = { name: g('df-name'), type: g('df-type'), contact: g('df-contact'), phone: g('df-phone'), city: g('df-city'), address: g('df-address'), owners: g('df-owners'), stage: g('df-stage') === 'Inactive' ? 'Inactive' : (ST.id && dealer(ST.id) ? (dealer(ST.id).stage === 'Inactive' ? autoOf(dealer(ST.id)) : stg(dealer(ST.id))) : 'Lead'), priority: g('df-priority'), next_follow: g('df-next'), notes: g('df-notes') };
       if (ST.id) { var nx = ev.submitter && ev.submitter.hasAttribute('data-next') ? ST.queue[ST.queue.indexOf(ST.id) + 1] : ''; done(save('PUT', '/api/dealers?id=' + encodeURIComponent(ST.id), body, 'Dealer saved').then(function () { if (nx) dealerForm(nx); else detail(ST.id); })); }
@@ -935,7 +959,7 @@
     render: render, dashCard: dashCard, reportLines: reportLines, dataChanged: function () {
     var ae = document.activeElement, inDlg = ae && ae.closest && ae.closest('#ddlg') && /INPUT|SELECT|TEXTAREA/.test(ae.tagName);
     DV = derive();
-    var inPg = ae && ae.closest && ae.closest('#v-dealers') && /INPUT|SELECT|TEXTAREA/.test(ae.tagName) && ST.page;
+    var inPg = ae && ae.closest && ae.closest('#v-dealers') && /INPUT|SELECT|TEXTAREA/.test(ae.tagName) && (ST.page || ST.flog || ST.tab === 'fu');
     if ((S.view === 'dealers' || S.view === 'rdealers') && !inPg) render();
   } };
 })();
