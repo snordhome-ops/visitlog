@@ -46,3 +46,22 @@ v5 adds `visits.dealer_id` and the `dealer_sales` table.
 
 ## Database changes
 v6 adds `dealer_sales.direct` and the `targets` table. Re-run `supabase.sql`.
+
+## Importing the ERP CSV
+Dealers → Sales → Import CSV accepts the ERP export as it comes (UTF-16 or UTF-8, with unquoted amounts such as `PKR 175,450.0000`). Needed columns: Customer Name and Total Sales Order; also used: Customer Code, Sales Order, Gross Profit, Total Open OR. Customers already classified (matched by customer code) keep their dealer; "Nord Home…" accounts are marked Internal; other names are matched to dealers by name and marked "check" until you confirm them.
+"Load sales from your sheet" loads the same 117 customers pre-matched to your dealers, and keeps links you already confirmed.
+
+## Version 7: lead temperature and activity
+- **Lead temperature** (Hot / Warm / Cold) is on every visit. Filter visits by it; the daily report tags Hot leads; the main Dashboard lists "Hot leads still open".
+- **Dealers list** shows, per dealer, the number of follow-ups (and how many in the last 30 days) plus the last remark. Sort by most / fewest follow-ups.
+- **Dealers → Activity** is the follow-up report: pick Today / 7 / 30 / 90 days / This month / All time / Custom dates; filter by owner and tier; see follow-ups per dealer (calls, WhatsApp, visits), all-time count, last contact, last remark, next follow-up and sales. "Not contacted" shows who got no follow-up in the range. Download as CSV. Notes are not counted as follow-ups.
+- **Dealer card** shows the last remark at the top, and the history can be filtered (All / 30 / 90 days, by kind) with a count and average gap between contacts.
+
+## v8 screens (replaces the old tab list)
+| Screen | What it holds | Old place |
+|---|---|---|
+| Today | follow-ups due, hot leads, samples, quotes to chase | new |
+| Dealers | Dealers, To do, Samples, Catalog; dealer page | Dealers |
+| Leads & quotes | Visits, Quotations | Visits, Quotations |
+| Reports | Overview, Daily report, Dealers, Follow-up activity, ERP sales | Dashboard, Daily report, Dealer tabs |
+Old links such as #dashboard, #visits, #quotes still work. Key = top dealers (first 80% of sales, every 14 days), Regular = other dealers with sales (30 days), Prospect = no sales yet (60 days).

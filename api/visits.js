@@ -1,7 +1,7 @@
 // Visits: list, add (one or many), edit, delete. Stored in the Supabase table "visits".
 const { sb, guard, listAll, rid } = require('./_lib');
 
-const FIELDS = ['date', 'client', 'phone', 'location', 'reference', 'architect', 'dealer', 'dealer_id', 'salesperson', 'status', 'interest', 'remarks'];
+const FIELDS = ['date', 'client', 'phone', 'location', 'reference', 'architect', 'dealer', 'dealer_id', 'salesperson', 'status', 'temp', 'interest', 'remarks'];
 
 function clean(b) {
   const o = {};

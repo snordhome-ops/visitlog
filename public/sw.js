@@ -1,6 +1,6 @@
 // Minimal service worker: lets the app install on a phone and open the shell when the network is slow.
 // API calls are never cached, so data is always live. Network first for pages, so deploys show up at once.
-const C = 'nh-shell-v1';
+const C = 'nh-shell-v8';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== C).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

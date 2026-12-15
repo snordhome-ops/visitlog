@@ -14,7 +14,7 @@
   var DKINDS = ['Full set', 'Partial', 'Update (new samples)'];
   var DSTAT = ['To be sent', 'Sent', 'Delivered', 'Returned'];
   var METHODS = ['By hand', 'Courier', 'Delivered at warehouse', 'Collected by dealer'];
-  var ST = { tab: 'dash', stab: 'send', period: '', sf: '', sq: '', sdone: 50, tab0: 1, f: { q: '', type: '', stage: '', owner: '', flag: '' }, sort: 'name', dtab: 'fu', qf: '', limit: 50, mode: '', id: null, editDisp: null, prefill: null, order: [], queue: [], uploading: false };
+  var ST = { af: { p: '30', from: '', to: '', owner: '', tier: '', q: '', sort: 'count' }, alimit: 100, hf: 'all', hk: '', tab: 'list', page: null, backTo: '', stab: 'send', period: '', sf: '', sq: '', sdone: 50, tab0: 1, f: { q: '', type: '', stage: '', owner: '', flag: '' }, sort: 'name', dtab: 'fu', qf: '', limit: 50, mode: '', id: null, editDisp: null, prefill: null, order: [], queue: [], uploading: false };
 
   function stagePill(s) { return '<span class="pill g-' + (STAGE_G[s] || 'visit') + '">' + e(s || 'Lead') + '</span>'; }
   function phoneOf(x) { var m = /(\+?\d[\d\s\-()]{8,}\d)/.exec(String(x || '')); return m ? m[1].replace(/[^\d+]/g, '') : ''; }
@@ -85,7 +85,8 @@
     S.dealers.forEach(function (o) { if (o.id === d.id || hit) return; keysOf(o.name).forEach(function (k) { ks.forEach(function (x) { if (!hit && (k === x || (Math.min(k.length, x.length) >= 6 && (k.indexOf(x) >= 0 || x.indexOf(k) >= 0)))) hit = o; }); }); });
     return hit;
   }
-  function tierChip(v) { return '<span class="chip tier" title="Tier ' + v.tier + ': follow up every ' + v.cad + ' days (' + (v.tier === 'A' ? 'top dealers = first 80% of dealer sales' : v.tier === 'B' ? 'other dealers with sales' : 'no sales yet') + ')">Tier ' + v.tier + '</span>'; }
+  var TIERN = { A: 'Key', B: 'Regular', C: 'Prospect' };
+  function tierChip(v) { return '<span class="chip tier" title="' + TIERN[v.tier] + ' dealer (tier ' + v.tier + '): follow up every ' + v.cad + ' days (' + (v.tier === 'A' ? 'top dealers = first 80% of dealer sales' : v.tier === 'B' ? 'other dealers with sales' : 'no sales yet') + ')">' + TIERN[v.tier] + '</span>'; }
   function curPeriod() { var ps = periods(); return ST.period && ps.indexOf(ST.period) >= 0 ? ST.period : ps[0] || ''; }
   function salesMap() {
     var P = curPeriod(), m = {};
@@ -147,6 +148,9 @@
       v.firstOrder = fo; v.firstSample = fd; v.sets = sets; v.sampleCost = sets * unit; v.daysToOrder = fo && fd && fo >= fd ? NH.diffDays(fd, fo) : null;
       var ls = lastErp[d.id] || ''; if (v.lastOrder > ls) ls = v.lastOrder; v.lastSale = ls;
       v.stage = autoStage(d, v, t);
+      v.fuN = v.A.filter(function (a) { return a.kind !== 'Note'; }).length;
+      v.fu30 = v.A.filter(function (a) { return a.kind !== 'Note' && a.date >= NH.addDays(t, -30); }).length;
+      v.lastRemark = v.A.filter(function (a) { return a.note || a.next_step; })[0] || null;
       if (v.erp.sales > 0) { ranked.push(d.id); tsum += v.erp.sales; }
     });
     ranked.sort(function (a, b) { return out[b].erp.sales - out[a].erp.sales; });
@@ -155,6 +159,7 @@
     return out;
   }
   var DV = {};
+  var RT = ['dash', 'activity', 'sales'];
   function queue() {
     var items = [];
     S.dealers.forEach(function (d) {
@@ -200,16 +205,19 @@
 
   /* ---- main view ---- */
   function render() {
-    var el = $('v-dealers'); if (!el) return;
+    var rd = S.view === 'rdealers', el = $(rd ? 'v-rdealers' : 'v-dealers'); if (!el) return;
     var ed = NH.canEdit();
+    if (rd && RT.indexOf(ST.tab) < 0) ST.tab = 'dash';
+    if (!rd && RT.indexOf(ST.tab) >= 0) ST.tab = 'list';
     if (S.dealersErr) { el.innerHTML = '<div class="ph"><div><h1>Dealers</h1></div></div><div class="card empty"><b>The dealer tables are not set up yet.</b><br>Open Supabase → SQL Editor, paste the latest <code>supabase.sql</code> from the project and click Run. Then reload this page.</div>'; return; }
     var st = stats();
-    var h = '<div class="ph"><div><h1>Dealers</h1><p>Follow-ups, samples sent and what each dealer still needs.</p></div><div class="acts">' + (ed ? '<button class="btn primary" data-dx="newdealer">+ Add dealer</button>' : '') + '</div></div>';
+    if (!rd && ST.page && dealer(ST.page)) { el.innerHTML = '<button type="button" class="back" data-dx="pback">← ' + (ST.backTo ? 'Back' : 'All dealers') + '</button>' + detailHtml(ST.page); return; }
+    var h = rd ? '' : '<div class="ph"><div><h1>Dealers</h1><p>Your dealers, what to do next, and the samples they hold.</p></div><div class="acts">' + (ed ? '<button class="btn primary" data-dx="newdealer">+ Add dealer</button>' : '') + '</div></div>';
     if (!S.dealers.length) {
       el.innerHTML = h + '<div class="card empty"><b>No dealers saved yet.</b><br>' + (ed ? 'Load the ' + 50 + ' dealers from your July sheet (with their follow-up dates and samples), or add your first dealer.<div class="row" style="justify-content:center;margin-top:14px"><button class="btn primary" data-dx="seed">Load existing dealers</button><button class="btn" data-dx="newdealer">Add a dealer</button></div>' : 'Ask an editor to add dealers.') + '</div>'; return;
     }
-    h += '<div class="tabs" role="tablist">' + [['dash', 'Dashboard'], ['list', 'Dealers'], ['fu', 'Follow-ups' + (st.overdue ? ' (' + st.overdue + ')' : '')], ['samples', 'Samples' + (st.tosend ? ' (' + st.tosend + ')' : '')], ['sales', 'Sales'], ['catalog', 'Catalog']].map(function (t) { return '<button role="tab" data-dx="tab" data-id="' + t[0] + '" class="' + (ST.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div>';
-    h += ST.tab === 'fu' ? tabFollow() : ST.tab === 'samples' ? tabSamples() : ST.tab === 'catalog' ? tabCatalog() : ST.tab === 'sales' ? tabSales() : ST.tab === 'list' ? tabList(st) : tabDash(st);
+    if (!rd) h += '<div class="tabs" role="tablist">' + [['list', 'Dealers'], ['fu', 'To do' + (st.overdue ? ' (' + st.overdue + ')' : '')], ['samples', 'Samples' + (st.tosend ? ' (' + st.tosend + ')' : '')], ['catalog', 'Catalog']].map(function (t) { return '<button role="tab" data-dx="tab" data-id="' + t[0] + '" class="' + (ST.tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div>';
+    h += ST.tab === 'fu' ? tabFollow() : ST.tab === 'samples' ? tabSamples() : ST.tab === 'catalog' ? tabCatalog() : ST.tab === 'sales' ? tabSales() : ST.tab === 'activity' ? tabActivity() : ST.tab === 'list' ? tabList(st) : tabDash(st);
     el.innerHTML = h;
     if (ST.tab === 'dash') drawDash();
   }
@@ -232,6 +240,8 @@
     var cmp = { name: function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; },
       next: function (a, b) { return (a.next_follow || '9999') < (b.next_follow || '9999') ? -1 : 1; },
       sales: function (a, b) { return DV[b.id].erp.sales - DV[a.id].erp.sales; },
+      fucount: function (a, b) { return DV[b.id].fuN - DV[a.id].fuN; },
+      fuleast: function (a, b) { return DV[a.id].fuN - DV[b.id].fuN; },
       orders: function (a, b) { return DV[b.id].erp.orders - DV[a.id].erp.orders || DV[b.id].erp.sales - DV[a.id].erp.sales; },
       value: function (a, b) { return DV[b.id].qv - DV[a.id].qv; },
       order: function (a, b) { return (DV[b.id].lastOrder || '') < (DV[a.id].lastOrder || '') ? -1 : 1; } };
@@ -242,7 +252,7 @@
     var noOrig = !S.catalog.some(function (c) { return !c.added; });
     if ((cu.length || noOrig) && ed) h += '<div class="card" style="margin-bottom:14px"><h2>Tidy up your dealer data</h2><div class="row">' + cu.map(function (x) { return '<button class="btn sm' + (f.flag === x[0] ? ' primary' : '') + '" data-dx="flag" data-id="' + x[0] + '">' + e(FL[x[0]]) + ' · ' + x[1] + '</button>'; }).join('') + (cu.some(function (x) { return x[0] === 'nofollow'; }) ? '<button class="btn sm primary" data-dx="sched">Schedule undated follow-ups…</button>' : '') + '</div>' + (cu.length ? '<p class="note" style="margin:8px 0 0">Click a group to filter, then use <b>Edit</b> and <b>Save &amp; next</b> to fix them one after another.</p>' : '') + (noOrig ? '<p class="note" style="margin:8px 0 0;color:var(--warn)">The catalog has no original sample codes yet. Add them under Catalog (tick “Original set”) so “needs update” is exact.</p>' : '') + '</div>';
     function opt(a, v) { return a.map(function (x) { return '<option' + (x === v ? ' selected' : '') + '>' + e(x) + '</option>'; }).join(''); }
-    h += '<div class="row" style="margin-bottom:12px"><input class="inp" id="dq" type="search" placeholder="Search dealers…" value="' + e(f.q) + '" style="min-width:200px;flex:1"><select class="sel" id="dtype"><option value="">All types</option>' + opt(TYPES, f.type) + '</select><select class="sel" id="dstage"><option value="">All stages</option>' + opt(STAGES, f.stage) + '</select><select class="sel" id="down"><option value="">All owners</option>' + opt(ownerList(), f.owner) + '</select><select class="sel" id="dflag"><option value="">Everything</option>' + Object.keys(FL).map(function (k) { return '<option value="' + k + '"' + (f.flag === k ? ' selected' : '') + '>' + FL[k] + '</option>'; }).join('') + '</select><select class="sel" id="dsort" aria-label="Sort">' + [['name', 'Sort: name'], ['next', 'Sort: next follow-up'], ['sales', 'Sort: sales (ERP)'], ['orders', 'Sort: number of orders'], ['value', 'Sort: quote value'], ['order', 'Sort: last order (quiet first)']].map(function (x) { return '<option value="' + x[0] + '"' + (ST.sort === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></div>';
+    h += '<div class="row" style="margin-bottom:12px"><input class="inp" id="dq" type="search" placeholder="Search dealers…" value="' + e(f.q) + '" style="min-width:200px;flex:1"><select class="sel" id="dtype"><option value="">All types</option>' + opt(TYPES, f.type) + '</select><select class="sel" id="dstage"><option value="">All stages</option>' + opt(STAGES, f.stage) + '</select><select class="sel" id="down"><option value="">All owners</option>' + opt(ownerList(), f.owner) + '</select><select class="sel" id="dflag"><option value="">Everything</option>' + Object.keys(FL).map(function (k) { return '<option value="' + k + '"' + (f.flag === k ? ' selected' : '') + '>' + FL[k] + '</option>'; }).join('') + '</select><select class="sel" id="dsort" aria-label="Sort">' + [['name', 'Sort: name'], ['next', 'Sort: next follow-up'], ['sales', 'Sort: sales (ERP)'], ['orders', 'Sort: number of orders'], ['fucount', 'Sort: most follow-ups'], ['fuleast', 'Sort: fewest follow-ups'], ['value', 'Sort: quote value'], ['order', 'Sort: last order (quiet first)']].map(function (x) { return '<option value="' + x[0] + '"' + (ST.sort === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></div>';
     if (!list.length) return h + '<div class="card empty">No dealers match these filters.</div>';
     h += '<div class="rows"><div class="dh-row"><div>Dealer</div><div>Stage</div><div>Follow-up</div><div>Samples</div><div>Business</div><div></div></div>';
     list.slice(0, ST.limit).forEach(function (d) {
@@ -252,7 +262,7 @@
       if (v.missing.length) sm += ' ' + chip(v.missing.length + ' to update', 'warn');
       var biz = v.erp.sales ? '<b>' + pkr(v.erp.sales) + '</b> <span class="muted">sales · ' + v.erp.orders + ' order' + (v.erp.orders === 1 ? '' : 's') + '</span><div class="muted">' + (v.lk.quotes.length ? v.lk.quotes.length + ' quote' + (v.lk.quotes.length === 1 ? '' : 's') + ' · PKR ' + short(v.qv) : 'No quotes') + '</div>' : v.lk.quotes.length ? '<b>PKR ' + short(v.qv) + '</b> <span class="muted">· ' + v.lk.quotes.length + ' quote' + (v.lk.quotes.length === 1 ? '' : 's') + '</span>' : '<span class="muted">No quotes</span>';
       if (!v.erp.sales) biz += '<div class="muted">' + (v.lastOrder ? 'Last order ' + e(dd(v.lastOrder)) : v.any ? 'No order yet' : '') + '</div>';
-      h += '<div class="dr' + cls + '" data-dx="open" data-id="' + e(d.id) + '"><div class="dr-main"><b>' + e(d.name) + '</b><div class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</div></div><div class="dr-stage">' + stagePill(stg(d)) + '<div style="margin-top:4px">' + tierChip(v) + '</div></div><div class="dr-fu">' + fuChip(d.next_follow) + '<div class="muted">' + (v.last ? 'Last: ' + e(ago(v.last)) : 'Never contacted') + '</div></div><div class="dr-sm">' + sm + '</div><div class="dr-biz">' + biz + '</div><div class="dr-act">' + callBtns(d.phone) + (ed ? '<button class="btn sm primary" data-dx="log" data-id="' + e(d.id) + '">Log</button> <button class="btn sm" data-dx="editdealer" data-id="' + e(d.id) + '">Edit</button>' : '') + '</div></div>';
+      h += '<div class="dr' + cls + '" data-dx="open" data-id="' + e(d.id) + '"><div class="dr-main"><b>' + e(d.name) + '</b><div class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</div></div><div class="dr-stage">' + stagePill(stg(d)) + '<div style="margin-top:4px">' + tierChip(v) + '</div></div><div class="dr-fu">' + fuChip(d.next_follow) + '<div class="muted">' + (v.last ? 'Last: ' + e(ago(v.last)) : 'Never contacted') + '</div><div class="muted"><b>' + v.fuN + '</b> follow-up' + (v.fuN === 1 ? '' : 's') + (v.fu30 ? ' · ' + v.fu30 + ' in 30d' : '') + '</div>' + (v.lastRemark ? '<span class="snip" title="' + e(v.lastRemark.note || v.lastRemark.next_step) + '">“' + e(v.lastRemark.note || v.lastRemark.next_step) + '”</span>' : '') + '</div><div class="dr-sm">' + sm + '</div><div class="dr-biz">' + biz + '</div><div class="dr-act">' + callBtns(d.phone) + (ed ? '<button class="btn sm primary" data-dx="log" data-id="' + e(d.id) + '">Log</button> <button class="btn sm" data-dx="editdealer" data-id="' + e(d.id) + '">Edit</button>' : '') + '</div></div>';
     });
     h += '</div>';
     if (list.length > ST.limit) h += '<div class="row" style="margin-top:10px"><button class="btn" data-dx="more">Show 50 more</button><span class="note">Showing ' + ST.limit + ' of ' + list.length + ' dealers.</span></div>';
@@ -332,6 +342,60 @@
     else if (ST.stab === 'done') h += '<div class="card"><h2>Delivered and returned <span class="muted">(' + rec.length + ')</span></h2>' + table(rec.slice(0, ST.sdone), 'None yet.') + (rec.length > ST.sdone ? '<div class="row" style="margin-top:10px"><button class="btn" data-dx="sdmore">Show 50 more</button><span class="note">Showing ' + ST.sdone + ' of ' + rec.length + '.</span></div>' : '') + '</div>';
     else h += stockCard();
     return h;
+  }
+
+
+  /* ---- Activity tab: follow-ups per dealer for any date range ---- */
+  function rangeOf(af) {
+    var t = T(), p = af.p;
+    if (p === 'all') return ['', '9999-12-31'];
+    if (p === 'today') return [t, t];
+    if (p === 'month') return [t.slice(0, 8) + '01', t];
+    if (p === 'custom') return [af.from || '', af.to || '9999-12-31'];
+    return [NH.addDays(t, -(+p - 1)), t];
+  }
+  function actData() {
+    var af = ST.af, R = rangeOf(af), q = af.q.toLowerCase(), cnt = {}, kinds = {}, by = {}, total = 0;
+    S.activity.forEach(function (a) {
+      if (a.kind === 'Note' || a.date < R[0] || a.date > R[1]) return;
+      cnt[a.dealer_id] = (cnt[a.dealer_id] || 0) + 1; (kinds[a.dealer_id] = kinds[a.dealer_id] || {})[a.kind] = ((kinds[a.dealer_id] || {})[a.kind] || 0) + 1;
+      var b = (a.by_person || '').trim() || 'Not recorded'; by[b] = (by[b] || 0) + 1; total++;
+    });
+    var list = S.dealers.filter(function (d) {
+      if (d.stage === 'Inactive') return false;
+      if (af.owner && !mine(d, af.owner)) return false;
+      if (af.tier && DV[d.id].tier !== af.tier) return false;
+      return !q || d.name.toLowerCase().indexOf(q) >= 0;
+    });
+    var srt = { count: function (a, b) { return (cnt[b.id] || 0) - (cnt[a.id] || 0); }, least: function (a, b) { return (cnt[a.id] || 0) - (cnt[b.id] || 0) || ((DV[a.id].last || '') < (DV[b.id].last || '') ? -1 : 1); },
+      last: function (a, b) { return (DV[a.id].last || '') < (DV[b.id].last || '') ? -1 : 1; }, sales: function (a, b) { return DV[b.id].erp.sales - DV[a.id].erp.sales; }, name: function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; } };
+    list.sort(srt[af.sort] || srt.count);
+    return { R: R, cnt: cnt, kinds: kinds, by: by, total: total, list: list };
+  }
+  function rangeLabel(R) { return R[0] ? dd(R[0]) + ' – ' + (R[1] === '9999-12-31' ? 'today' : dd(R[1])) : 'All time'; }
+  function tabActivity() {
+    var af = ST.af, X = actData(), contacted = X.list.filter(function (d) { return X.cnt[d.id]; }).length, sum = 0;
+    X.list.forEach(function (d) { sum += X.cnt[d.id] || 0; });
+    var PRE = [['today', 'Today'], ['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['month', 'This month'], ['all', 'All time'], ['custom', 'Custom']];
+    var h = '<div class="row" style="margin-bottom:10px"><div class="chips" style="margin:0">' + PRE.map(function (x) { return '<button type="button" class="cp' + (af.p === x[0] ? ' on' : '') + '" data-dx="apre" data-id="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' +
+      (af.p === 'custom' ? '<label class="row" style="gap:6px">From <input type="date" class="inp" id="af-from" value="' + e(af.from) + '"></label><label class="row" style="gap:6px">To <input type="date" class="inp" id="af-to" value="' + e(af.to) + '"></label>' : '') + '<span class="note">' + e(rangeLabel(X.R)) + '</span></div>';
+    h += '<div class="row" style="margin-bottom:12px"><input class="inp" id="af-q" type="search" placeholder="Search dealers…" value="' + e(af.q) + '" style="min-width:180px;flex:1"><select class="sel" id="af-owner"><option value="">All owners</option>' + opt(ownerList(), af.owner) + '</select><select class="sel" id="af-tier"><option value="">All tiers</option>' + ['A', 'B', 'C'].map(function (x) { return '<option value="' + x + '"' + (af.tier === x ? ' selected' : '') + '>Tier ' + x + '</option>'; }).join('') + '</select><select class="sel" id="af-sort" aria-label="Sort">' + [['count', 'Sort: most follow-ups'], ['least', 'Sort: fewest / none first'], ['last', 'Sort: longest since contact'], ['sales', 'Sort: sales (ERP)'], ['name', 'Sort: name']].map(function (x) { return '<option value="' + x[0] + '"' + (af.sort === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select><button class="btn sm" data-dx="acsv">Download Excel (CSV)</button></div>';
+    var ppl = Object.keys(X.by).sort(function (a, b) { return X.by[b] - X.by[a]; }), mx = ppl.length ? X.by[ppl[0]] : 0;
+    h += '<div class="kpis k6" style="margin-bottom:12px"><div class="kpi key"><div class="l">Follow-ups logged</div><div class="n">' + X.total + '</div><div class="d">calls, WhatsApp, visits, samples, orders</div></div><div class="kpi"><div class="l">Dealers contacted</div><div class="n">' + contacted + '<small style="margin-left:6px">of ' + X.list.length + '</small></div></div><div class="kpi"><div class="l">Not contacted</div><div class="n" style="color:' + (X.list.length - contacted ? 'var(--warn)' : 'inherit') + '">' + (X.list.length - contacted) + '</div><div class="d">in this range</div></div><div class="kpi"><div class="l">Average per contacted dealer</div><div class="n">' + (contacted ? (sum / contacted).toFixed(1) : '–') + '</div></div></div>';
+    var tcard = '<div class="card"><h2>Follow-ups per dealer</h2>' + (X.list.length ? '<div class="tw wide"><table><thead><tr><th>Dealer</th><th class="r">In range</th><th class="r">Calls</th><th class="r">WhatsApp</th><th class="r">Visits</th><th class="r">All time</th><th>Last contact</th><th>Last remark</th><th>Next follow-up</th><th class="r">Sales</th></tr></thead><tbody>' + X.list.slice(0, ST.alimit).map(function (d) {
+      var v = DV[d.id], k = X.kinds[d.id] || {}, lr = v.lastRemark, c = X.cnt[d.id] || 0;
+      return '<tr data-dx="open" data-id="' + e(d.id) + '" style="cursor:pointer"><td><b>' + e(d.name) + '</b> ' + tierChip(v) + '<div class="muted">' + e(d.owners || '') + '</div></td><td class="r"><b' + (c ? '' : ' style="color:var(--warn)"') + '>' + c + '</b></td><td class="r">' + (k.Call || '–') + '</td><td class="r">' + (k.WhatsApp || '–') + '</td><td class="r">' + (k.Visit || '–') + '</td><td class="r">' + v.fuN + '</td><td>' + (v.last ? e(dd(v.last)) + '<div class="muted">' + e(ago(v.last)) + '</div>' : '<span class="muted">Never</span>') + '</td><td>' + (lr ? '<span class="snip" style="max-width:260px" title="' + e(lr.note || lr.next_step) + '">' + e(lr.note || lr.next_step) + '</span><div class="muted">' + e(dd(lr.date)) + (lr.by_person ? ' · ' + e(lr.by_person) : '') + (lr.outcome ? ' · ' + e(lr.outcome) : '') + '</div>' : '<span class="muted">–</span>') + '</td><td>' + fuChip(d.next_follow) + '</td><td class="r">' + (v.erp.sales ? short(v.erp.sales) : '–') + '</td></tr>';
+    }).join('') + '</tbody></table></div>' + (X.list.length > ST.alimit ? '<div class="row" style="margin-top:10px"><button class="btn" data-dx="amore">Show 100 more</button><span class="note">Showing ' + ST.alimit + ' of ' + X.list.length + '</span></div>' : '') : '<div class="empty">No dealers match.</div>') + '</div>';
+    var pcard = '<div class="card" style="margin-bottom:14px"><h2>By sales person</h2>' + (ppl.length ? ppl.map(function (n) { return '<div class="bar w"><span>' + e(n) + '</span><span class="t"><i style="width:' + Math.max(3, Math.round(X.by[n] / mx * 100)) + '%"></i></span><b>' + X.by[n] + '</b></div>'; }).join('') : '<p class="note">Nothing logged in this range.</p>') + '<p class="note" style="margin-top:10px">Counts every logged call, WhatsApp, visit, sample and order. Notes are not counted as follow-ups. Inactive dealers are left out.</p></div>';
+    h += pcard + tcard;
+    return h;
+  }
+  function actCsv() {
+    var X = actData(), q = function (x) { return '"' + String(x == null ? '' : x).replace(/"/g, '""') + '"'; };
+    var rows = [['Dealer', 'Owner', 'Tier', 'Stage', 'Range', 'Follow-ups in range', 'Calls', 'WhatsApp', 'Visits', 'All-time follow-ups', 'Last contact', 'Last remark', 'Next follow-up', 'Sales (ERP)']];
+    X.list.forEach(function (d) { var v = DV[d.id], k = X.kinds[d.id] || {}, lr = v.lastRemark; rows.push([d.name, d.owners, v.tier, v.stage, rangeLabel(X.R), X.cnt[d.id] || 0, k.Call || 0, k.WhatsApp || 0, k.Visit || 0, v.fuN, v.last, lr ? (lr.note || lr.next_step) : '', d.next_follow, v.erp.sales]); });
+    var blob = new Blob(['﻿' + rows.map(function (r) { return r.map(q).join(','); }).join('\r\n')], { type: 'text/csv' }), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'dealer-activity-' + T() + '.csv'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
 
   /* ---- Sales tab: ERP sales by customer, linked to dealers ---- */
@@ -507,7 +571,8 @@
   /* ---- dialog ---- */
   function dlg() { return $('ddlg'); }
   function open(html) { var d = dlg(); d.innerHTML = html; if (!d.open) d.showModal(); }
-  function close() { ST.mode = ''; ST.id = null; if (dlg().open) dlg().close(); }
+  function close() { ST.mode = ST.page ? 'detail' : ''; ST.id = ST.page || null; if (dlg().open) dlg().close(); }
+  dlg().addEventListener('close', function () { dlg().innerHTML = ''; ST.mode = ST.page ? 'detail' : ST.mode === 'detail' ? '' : ST.mode; if (ST.page) ST.id = ST.page; });
   function dealer(id) { return S.dealers.filter(function (x) { return x.id === id; })[0]; }
   function opt(a, v) { return a.map(function (x) { return '<option' + (x === v ? ' selected' : '') + '>' + e(x) + '</option>'; }).join(''); }
   function head(t) { return '<div class="dh"><h2>' + t + '</h2><button type="button" data-dx="close" aria-label="Close">×</button></div>'; }
@@ -536,7 +601,7 @@
       '<div class="lf-l" style="margin-top:12px">Next follow-up</div><div class="row" style="margin:4px 0 8px"><input type="date" class="inp" id="l-next" value="' + fut + '" style="width:auto"><button type="button" class="btn sm" data-dx="lnext" data-n="1">Tomorrow</button><button type="button" class="btn sm" data-dx="lnext" data-n="3">3 days</button><button type="button" class="btn sm" data-dx="lnext" data-n="7">1 week</button><button type="button" class="btn sm" data-dx="lnext" data-n="14">2 weeks</button><button type="button" class="btn sm" data-dx="lnext" data-n="30">1 month</button><button type="button" class="btn sm" data-dx="lnext" data-n="0">None needed</button></div>' +
       '<label class="field"><span>Next step <span class="muted">(what to do next time)</span></span><input id="l-step" placeholder="e.g. Send price list, bring the new samples"></label>' +
       '<div class="form" style="margin-top:10px"><label class="field">Date of contact<input type="date" id="l-date" value="' + t + '" required></label><label class="field">By<input id="l-by" list="dl-own" value="' + e((d.owners || '').split(',')[0].trim()) + '"></label></div><datalist id="dl-own">' + ownerList().map(function (o) { return '<option value="' + e(o) + '">'; }).join('') + '</datalist>' +
-      '<div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Save follow-up</button><span class="note">Next date defaults to this dealer’s cycle (Tier ' + v.tier + ': ' + v.cad + ' days). Picking an outcome can change it.</span></div></form>';
+      '<div class="row" style="margin-top:12px"><button class="btn primary" type="submit">Save follow-up</button><span class="note">Next date defaults to this dealer’s cycle (' + TIERN[v.tier] + ' dealer: ' + v.cad + ' days). Picking an outcome can change it.</span></div></form>';
   }
   function quickLog(id) {
     var d = dealer(id); if (!d) return; DV = derive(); var v = DV[id], a0 = v.A[0];
@@ -546,13 +611,21 @@
   }
   function detail(id, tab) {
     var d = dealer(id); if (!d) { close(); return; }
-    if (tab) ST.dtab = tab; ST.mode = 'detail'; ST.id = id; DV = derive(); var v = DV[id], ed = NH.canEdit(), t = T(), a0 = v.A[0];
-    var h = head(e(d.name) + ' ' + stagePill(stg(d)) + ' ' + tierChip(DV[id])) + '<div class="db"><div class="row" style="margin-bottom:4px">' + callBtns(d.phone) + (ed ? '<button class="btn sm primary" data-dx="dtab" data-id="fu" data-focus="1">Log follow-up</button><button class="btn sm" data-dx="newdisp" data-id="' + e(id) + '">New dispatch</button><button class="btn sm" data-dx="editdealer" data-id="' + e(id) + '">Edit dealer</button>' : '') + '<span class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</span></div>';
+    if (tab) ST.dtab = tab;
+    if (dlg().open) dlg().close();
+    if (S.view !== 'dealers') ST.backTo = S.view === 'rdealers' || S.view === 'today' || S.view === 'visits' || S.view === 'quotes' || S.view === 'dashboard' ? S.view : ''; else if (!ST.page) ST.backTo = '';
+    ST.page = id; ST.mode = 'detail'; ST.id = id;
+    if (S.view !== 'dealers') NH.go('dealers'); else render();
+  }
+  function detailHtml(id) {
+    var d = dealer(id); DV = derive(); var v = DV[id], ed = NH.canEdit(), t = T(), a0 = v.A[0];
+    var h = '<div class="card pgd"><div class="pgh"><h2>' + e(d.name) + ' ' + stagePill(stg(d)) + ' ' + tierChip(DV[id]) + '</h2></div><div class="db"><div class="row" style="margin-bottom:4px">' + callBtns(d.phone) + (ed ? '<button class="btn sm primary" data-dx="dtab" data-id="fu" data-focus="1">Log follow-up</button><button class="btn sm" data-dx="newdisp" data-id="' + e(id) + '">New dispatch</button><button class="btn sm" data-dx="editdealer" data-id="' + e(id) + '">Edit dealer</button>' : '') + '<span class="muted">' + e([d.type, d.city, d.owners].filter(Boolean).join(' · ')) + '</span></div>';
     h += '<div class="tiles"><div class="tile"><div class="l">Next follow-up</div><div class="v">' + fuChip(d.next_follow) + '</div>' + (d.next_follow ? '<div class="muted">' + e(NH.dDay(d.next_follow)) + '</div>' : '') + (ed ? '<div class="row" style="gap:4px;margin-top:6px"><button class="btn sm" data-dx="nf" data-id="' + e(id) + '" data-n="3">+3d</button><button class="btn sm" data-dx="nf" data-id="' + e(id) + '" data-n="7">+1w</button><button class="btn sm" data-dx="nf" data-id="' + e(id) + '" data-n="0">Clear</button></div>' : '') + '</div>' +
       '<div class="tile"><div class="l">Last contact</div><div class="v">' + (v.last ? e(ago(v.last)) : 'Never') + '</div><div class="muted">' + (a0 ? outChip(a0.outcome) + ' ' + e(a0.kind) : '') + '</div></div>' +
       '<div class="tile"><div class="l">Samples</div><div class="v">' + (v.any ? v.count + (v.full ? '' : ' (partial)') : 'None') + '</div><div class="muted">' + (v.pending.length ? chip('To send', 'info') + ' ' : '') + (v.missing.length ? chip(v.missing.length + ' to update', 'warn') : v.any ? 'Up to date' : '') + '</div></div>' +
       '<div class="tile"><div class="l">' + (v.erp.sales ? 'Sales (' + e(curPeriod()) + ')' : 'Business') + '</div><div class="v">' + (v.erp.sales ? pkr(v.erp.sales) : v.qv ? 'PKR ' + short(v.qv) : '–') + '</div><div class="muted">' + (v.erp.sales ? v.erp.orders + ' orders · ' : '') + v.lk.quotes.length + ' quotes' + (v.erp.sales ? '' : ' · ' + (v.lastOrder ? 'last order ' + e(dd(v.lastOrder)) : 'no order yet')) + '</div></div></div>';
-    h += '<div class="tabs">' + [['fu', 'Follow-ups (' + v.A.length + ')'], ['samples', 'Samples' + (v.pending.length ? ' •' : '')], ['biz', 'Business'], ['det', 'Details']].map(function (x) { return '<button type="button" data-dx="dtab" data-id="' + x[0] + '" class="' + (ST.dtab === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>';
+    if (v.lastRemark) { var lr = v.lastRemark; h += '<div class="rm"><b>Last remark</b> <span class="muted">' + e(dd(lr.date)) + (lr.by_person ? ' · ' + e(lr.by_person) : '') + '</span> ' + outChip(lr.outcome) + (lr.note ? '<div>' + e(lr.note) + '</div>' : '') + (lr.next_step ? '<div class="step">Next step: ' + e(lr.next_step) + '</div>' : '') + '</div>'; }
+    h += '<div class="tabs">' + [['fu', 'Follow-ups (' + v.fuN + ')'], ['samples', 'Samples' + (v.pending.length ? ' •' : '')], ['biz', 'Business'], ['det', 'Details']].map(function (x) { return '<button type="button" data-dx="dtab" data-id="' + x[0] + '" class="' + (ST.dtab === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div>';
     if (ST.dtab === 'samples') {
       h += '<div class="row" style="margin-bottom:8px"><span>' + (v.any ? '<b>' + v.count + '</b> samples' + (v.full ? ' (full set)' : ' (partial set, codes not fully recorded)') : 'No samples delivered yet') + '</span>' + (ed ? '<button class="btn sm" data-dx="newdisp" data-id="' + e(id) + '">+ New dispatch</button>' : '') + '</div>';
       if (v.missing.length) h += '<div class="msg" style="background:var(--warn-soft);color:var(--warn);margin-bottom:8px">Missing ' + v.missing.length + ' active sample' + (v.missing.length > 1 ? 's' : '') + ': <b class="mono">' + e(v.missing.join(', ')) + '</b>' + (ed ? ' <button class="btn sm" data-dx="mkupd" data-id="' + e(id) + '">Create update dispatch</button>' : '') + '</div>';
@@ -564,9 +637,10 @@
         (ed ? '<label class="field" style="max-width:300px">Status<select id="dd-stage"><option value="Auto">Automatic: ' + e(d.stage === 'Inactive' ? autoOf(d) : stg(d)) + '</option><option value="Inactive"' + (d.stage === 'Inactive' ? ' selected' : '') + '>Inactive (paused)</option></select><span class="note">The stage follows samples and orders. Choose Inactive to pause a dealer.</span></label><div class="row" style="margin-top:14px;justify-content:space-between"><span></span><button class="btn sm danger" data-dx="deldealer" data-id="' + e(id) + '">Delete dealer</button></div>' : '');
     } else {
       if (ed) h += logForm(d, v);
-      h += '<h3 class="gh" style="margin-top:20px">History</h3>' + (v.A.length ? '<ul class="tl">' + v.A.map(function (a) { return '<li><div><b>' + e(dd(a.date)) + '</b> ' + chip(a.kind) + ' ' + outChip(a.outcome) + (a.by_person ? ' <span class="muted">' + e(a.by_person) + '</span>' : '') + (ed ? ' <button class="btn sm danger" data-dx="adel" data-id="' + e(a.id) + '" aria-label="Delete entry">✕</button>' : '') + '</div>' + (a.note ? '<div>' + e(a.note) + '</div>' : '') + (a.next_step ? '<div class="step">Next step: ' + e(a.next_step) + '</div>' : '') + '</li>'; }).join('') + '</ul>' : '<p class="note">No follow-ups logged yet.</p>');
+      var hist = v.A.filter(function (a) { return (ST.hf === 'all' || a.date >= NH.addDays(t, -(+ST.hf))) && (!ST.hk || a.kind === ST.hk); }), real = v.A.filter(function (a) { return a.kind !== 'Note'; }), avg = real.length > 1 ? Math.round(NH.diffDays(real[real.length - 1].date, real[0].date) / (real.length - 1)) : 0;
+      h += '<h3 class="gh" style="margin-top:20px">History</h3><div class="row" style="margin-bottom:8px"><span><b>' + v.fuN + '</b> follow-ups · <b>' + v.fu30 + '</b> in the last 30 days' + (avg ? ' · about every <b>' + avg + '</b> days' : '') + '</span><span class="chips" style="margin:0 0 0 auto">' + [['all', 'All'], ['30', '30 days'], ['90', '90 days']].map(function (x) { return '<button type="button" class="cp' + (ST.hf === x[0] ? ' on' : '') + '" data-dx="hf" data-id="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</span><select class="sel" id="hk-kind" aria-label="Kind"><option value="">All kinds</option>' + opt(KINDS, ST.hk) + '</select></div>' + (v.A.length ? '<p class="note" style="margin:0 0 6px">Showing ' + hist.length + ' of ' + v.A.length + '</p><ul class="tl">' + hist.map(function (a) { return '<li><div><b>' + e(dd(a.date)) + '</b> ' + chip(a.kind) + ' ' + outChip(a.outcome) + (a.by_person ? ' <span class="muted">' + e(a.by_person) + '</span>' : '') + (ed ? ' <button class="btn sm danger" data-dx="adel" data-id="' + e(a.id) + '" aria-label="Delete entry">✕</button>' : '') + '</div>' + (a.note ? '<div>' + e(a.note) + '</div>' : '') + (a.next_step ? '<div class="step">Next step: ' + e(a.next_step) + '</div>' : '') + '</li>'; }).join('') + '</ul>' : '<p class="note">No follow-ups logged yet.</p>');
     }
-    open(h + '</div>');
+    return h + '</div></div>';
   }
   function dealerForm(id) {
     var d = id ? dealer(id) : {}, ed = !!id; ST.mode = 'dform'; ST.id = id || null;
@@ -600,7 +674,13 @@
     NH.toast('Loading sales…');
     fetch('/sales_seed.json').then(function (r) { return r.json(); }).then(function (j) {
       var ok = {}; S.dealers.forEach(function (d) { ok[d.id] = 1; });
-      var rows = j.rows.map(function (r) { var o = Object.assign({}, r); if (!ok[o.dealer_id]) { o.dealer_id = ''; o.auto = 0; } return o; });
+      var mem = {}; (S.sales || []).forEach(function (r) { if (r.customer_code) mem[r.customer_code] = r; });
+      var rows = j.rows.map(function (r) {
+        var o = Object.assign({}, r), m = mem[o.customer_code];
+        if (m && !m.auto && (m.dealer_id || m.ignored || m.direct) && (m.ignored || m.direct || ok[m.dealer_id])) { o.dealer_id = m.dealer_id; o.ignored = m.ignored; o.direct = m.direct || 0; o.auto = 0; }   // keep links you already confirmed
+        if (!ok[o.dealer_id]) { o.dealer_id = ''; o.auto = 0; }
+        return o;
+      });
       return NH.api('POST', '/api/dealer-sales', { period: j.period, replace: true, rows: rows });
     }).then(function () { ST.period = ''; ST.sf = ''; NH.toast('Sales loaded'); return NH.reload(); }, function (er) { fail(er); });
   }
@@ -616,10 +696,26 @@
     row.push(cur); if (row.some(function (x) { return x.trim(); })) rows.push(row);
     return rows;
   }
+  /* ERP exports write money unquoted ("PKR 175,450.0000"), so the commas inside split it into extra cells: glue them back */
+  function joinMoney(t) {
+    var o = [], i = 0;
+    while (i < t.length) {
+      var x = t[i];
+      if (/^\s*PKR/i.test(x) && x.indexOf('.') < 0) { while (i + 1 < t.length && /^\d{3}(\.\d+)?$/.test(t[i + 1].trim())) { i++; x += ',' + t[i].trim(); if (t[i].indexOf('.') >= 0) break; } }
+      o.push(x); i++;
+    }
+    while (o.length && !String(o[o.length - 1]).trim()) o.pop();
+    return o;
+  }
+  function decodeText(buf) {
+    var u = new Uint8Array(buf), enc = 'utf-8';
+    if (u[0] === 0xFF && u[1] === 0xFE) enc = 'utf-16le'; else if (u[0] === 0xFE && u[1] === 0xFF) enc = 'utf-16be';
+    return new TextDecoder(enc).decode(u).replace(/^\uFEFF/, '');
+  }
   function importCsv(file) {
     var rd = new FileReader();
     rd.onload = function () {
-      var R = parseCsv(String(rd.result).replace(/^\uFEFF/, '')), H = (R.shift() || []).map(function (x) { return norm(x); });
+      var R = parseCsv(decodeText(rd.result)).map(joinMoney), H = (R.shift() || []).map(function (x) { return norm(x); });
       function ix(k) { return H.indexOf(k); }
       var c = { code: ix('customercode'), name: ix('customername'), ord: ix('salesorder'), sales: ix('totalsalesorder'), gp: ix('grossprofit'), open: ix('totalopenor') };
       if (c.name < 0 || c.sales < 0) { NH.toast('This CSV needs the columns Customer Name and Total Sales Order.'); return; }
@@ -630,17 +726,21 @@
       var rows = R.map(function (r) {
         var o = { customer_code: (r[c.code] || '').trim(), customer_name: (r[c.name] || '').trim(), orders: n(r[c.ord]), sales: n(r[c.sales]), profit: c.gp < 0 ? 0 : n(r[c.gp]), open_orders: c.open < 0 ? 0 : n(r[c.open]), dealer_id: '', ignored: 0, direct: 0, auto: 0 };
         var m = o.customer_code && mem[o.customer_code];
-        if (m) { o.dealer_id = m.dealer_id; o.ignored = m.ignored; o.direct = m.direct || 0; o.auto = m.auto; } else { o.dealer_id = suggest(o.customer_name); o.auto = o.dealer_id ? 1 : 0; }
+        if (m) { o.dealer_id = m.dealer_id; o.ignored = m.ignored; o.direct = m.direct || 0; o.auto = m.auto; } else if (/^nord home/i.test(o.customer_name)) o.ignored = 1;   // internal samples account
+        else { o.dealer_id = suggest(o.customer_name); o.auto = o.dealer_id ? 1 : 0; }
         return o;
       }).filter(function (o) { return o.customer_name; });
       if (!rows.length) { NH.toast('No customer rows found in this file.'); return; }
       NH.api('POST', '/api/dealer-sales', { period: period, replace: true, rows: rows }).then(function () { ST.period = period; ST.sf = ''; NH.toast(rows.length + ' customers imported for ' + period); return NH.reload(); }, fail);
     };
-    rd.readAsText(file);
+    rd.readAsArrayBuffer(file);
   }
   document.addEventListener('change', function (ev) {
     var t = ev.target;
     if (t.id === 's-csv' && t.files[0]) { importCsv(t.files[0]); t.value = ''; }
+    else if (t.id === 'hk-kind') { ST.hk = t.value; render(); }
+    else if (t.id === 'af-from' || t.id === 'af-to') { ST.af[t.id === 'af-from' ? 'from' : 'to'] = t.value; render(); }
+    else if (t.id === 'af-owner' || t.id === 'af-tier' || t.id === 'af-sort') { ST.af[t.id.slice(3)] = t.value; render(); }
     else if (t.id === 'tmonth') { ST.tmonth = t.value || ''; render(); }
     else if (t.id === 't-scope') { $('t-name').setAttribute('list', t.value === 'dealer' ? 'dl-td' : 'dl-tp'); }
     else if (t.id === 'speriod') { ST.period = t.value; DV = derive(); render(); }
@@ -650,7 +750,7 @@
       save('PUT', '/api/dealer-sales?id=' + encodeURIComponent(r.id), Object.assign({}, r, { dealer_id: ign || dir ? '' : t.value, ignored: ign ? 1 : 0, direct: dir ? 1 : 0, auto: 0 }), ign ? 'Marked as internal' : dir ? 'Marked as a direct customer' : t.value ? 'Linked to ' + (dealer(t.value) || {}).name : 'Link removed');
     }
   });
-  document.addEventListener('input', function (x) { if (x.target.id === 'sq') { ST.sq = x.target.value; render(); var q = $('sq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
+  document.addEventListener('input', function (x) { if (x.target.id === 'af-q') { ST.af.q = x.target.value; render(); var aq = $('af-q'); aq.focus(); aq.setSelectionRange(aq.value.length, aq.value.length); } if (x.target.id === 'sq') { ST.sq = x.target.value; render(); var q = $('sq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } });
 
   function slots(n, start, per) {
     var out = [], d = NH.addDays(T(), start);
@@ -682,12 +782,16 @@
     if (ev.target.closest('a[href^="tel:"],a[href^="https://wa.me/"]')) return;
     var t = ev.target.closest('[data-dx]'); if (!t) return; var a = t.getAttribute('data-dx'), id = t.getAttribute('data-id');
     if (t.tagName === 'A') ev.preventDefault();
-    if (a === 'tab') { ST.tab = id; render(); if (S.view !== 'dealers') NH.go('dealers'); }
-    else if (a === 'stab') { ST.tab = 'samples'; ST.stab = id; render(); if (S.view !== 'dealers') NH.go('dealers'); }
+    if (a === 'tab') { ST.tab = id; ST.page = null; var tv = RT.indexOf(id) >= 0 ? 'rdealers' : 'dealers'; if (S.view !== tv) NH.go(tv); else { render(); NH.rerouteBar(); } }
+    else if (a === 'stab') { ST.tab = 'samples'; ST.stab = id; ST.page = null; if (S.view !== 'dealers') NH.go('dealers'); else render(); }
     else if (a === 'syncstage') { var stl = S.dealers.filter(function (d) { return d.stage !== 'Inactive' && d.stage !== DV[d.id].stage; }); var prs = Promise.resolve(); stl.forEach(function (d) { prs = prs.then(function () { return NH.api('PUT', '/api/dealers?id=' + encodeURIComponent(d.id), Object.assign({}, d, { stage: DV[d.id].stage })); }); }); prs.then(function () { NH.toast(stl.length + ' stages updated'); return NH.reload(); }, fail); }
     else if (a === 'tdel') { if (confirm('Delete this target?')) save('DELETE', '/api/targets?id=' + encodeURIComponent(id), null, 'Target deleted'); }
     else if (a === 'tnew') targetForm();
     else if (a === 'actall_unused') { var P2 = curPeriod(), tgt = S.dealers.filter(function (d) { return d.stage !== 'Active dealer' && DV[d.id].erp.sales > 0; }); if (tgt.length && confirm('Mark ' + tgt.length + ' dealers as Active dealer?')) { var pr2 = Promise.resolve(); tgt.forEach(function (d) { pr2 = pr2.then(function () { return NH.api('PUT', '/api/dealers?id=' + encodeURIComponent(d.id), Object.assign({}, d, { stage: 'Active dealer' })); }); }); pr2.then(function () { NH.toast(tgt.length + ' dealers marked Active'); return NH.reload(); }, fail); } }
+    else if (a === 'apre') { ST.af.p = id; ST.alimit = 100; render(); }
+    else if (a === 'acsv') actCsv();
+    else if (a === 'amore') { ST.alimit += 100; render(); }
+    else if (a === 'hf') { ST.hf = id; render(); }
     else if (a === 'sdmore') { ST.sdone += 50; render(); }
     else if (a === 'sf') { ST.sf = ST.sf === id ? '' : id; render(); }
     else if (a === 'sload') loadSales();
@@ -696,8 +800,9 @@
     else if (a === 'sconfall') { var P0 = curPeriod(), todo = (S.sales || []).filter(function (x) { return x.period === P0 && x.auto && x.dealer_id && !x.ignored; }); var pr0 = Promise.resolve(); todo.forEach(function (r) { pr0 = pr0.then(function () { return NH.api('PUT', '/api/dealer-sales?id=' + encodeURIComponent(r.id), Object.assign({}, r, { auto: 0 })); }); }); pr0.then(function () { NH.toast(todo.length + ' links confirmed'); return NH.reload(); }, fail); }
     else if (a === 'sdelper') { var P1 = curPeriod(); if (confirm('Delete all sales rows for period ' + P1 + '? You can load them again later.')) save('DELETE', '/api/dealer-sales?period=' + encodeURIComponent(P1), null, 'Period deleted').then(function () { ST.period = ''; render(); }); }
     else if (a === 'open') { ST.dtab = 'fu'; detail(id); }
-    else if (a === 'dback') detail(id);
-    else if (a === 'dtab') { detail(ST.id, id); if (t.getAttribute('data-focus') && $('l-note')) $('l-note').focus(); }
+    else if (a === 'dback') { if (dlg().open) dlg().close(); ST.mode = ST.page ? 'detail' : ''; ST.id = ST.page; render(); }
+    else if (a === 'pback') { var bt = ST.backTo; ST.page = null; ST.mode = ''; ST.id = null; ST.backTo = ''; if (bt) NH.go(bt); else render(); window.scrollTo(0, 0); }
+    else if (a === 'dtab') { ST.dtab = id; render(); if (t.getAttribute('data-focus') && $('l-note')) $('l-note').focus(); }
     else if (a === 'log') quickLog(id);
     else if (a === 'qf') { ST.qf = id; render(); }
     else if (a === 'pick') {
@@ -750,7 +855,7 @@
   bind('down', 'change', function (el) { ST.f.owner = el.value; ST.limit = 50; render(); });
   bind('dflag', 'change', function (el) { ST.f.flag = el.value; ST.limit = 50; render(); });
   bind('l-next', 'input', function (el) { el.dataset.manual = '1'; });
-  bind('dd-stage', 'change', function (el) { var d = dealer(ST.id); if (d) putDealer(d, { stage: el.value === 'Inactive' ? 'Inactive' : autoOf(d) }, 'Status updated'); });
+  bind('dd-stage', 'change', function (el) { var d = dealer(ST.page || ST.id); if (d) putDealer(d, { stage: el.value === 'Inactive' ? 'Inactive' : autoOf(d) }, 'Status updated'); });
   bind('dsort', 'change', function (el) { ST.sort = el.value; render(); });
   bind('dq', 'input', function (el) { ST.f.q = el.value; ST.limit = 50; render(); var q = $('dq'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); });
 
@@ -822,13 +927,15 @@
     sent.forEach(function (p) { var d = dealer(p.dealer_id); L.push('• Samples ' + p.status.toLowerCase() + ': ' + (d ? d.name : '?') + ' – ' + p.kind + (p.qty ? ' (' + p.qty + ')' : '')); });
     var due = st.due.slice(0, 8); if (due.length) { L.push('Follow-ups due:'); due.forEach(function (it) { L.push('• ' + it.title + ' – ' + (it.date < T() ? NH.diffDays(it.date, T()) + ' days overdue' : 'today') + (it.owner ? ' (' + it.owner + ')' : '')); }); }
     var aod = S.dealers.filter(function (d) { return d.stage !== 'Inactive' && DV[d.id].tier === 'A' && DV[d.id].overdue; });
-    if (aod.length) { L.push('Top dealers (Tier A) overdue for follow-up:'); aod.slice(0, 6).forEach(function (d) { L.push('• ' + d.name + ' – ' + NH.diffDays(d.next_follow, T()) + ' days overdue' + (d.owners ? ' (' + d.owners + ')' : '')); }); }
+    if (aod.length) { L.push('Key dealers overdue for follow-up:'); aod.slice(0, 6).forEach(function (d) { L.push('• ' + d.name + ' – ' + NH.diffDays(d.next_follow, T()) + ' days overdue' + (d.owners ? ' (' + d.owners + ')' : '')); }); }
     return L;
   }
-  NH.dealers = { render: render, dashCard: dashCard, reportLines: reportLines, dataChanged: function () {
+  NH.dealers = { tab: function () { return ST.tab; }, setTab: function (t) { ST.tab = t; ST.page = null; }, closePage: function () { ST.page = null; ST.mode = ''; ST.id = null; ST.backTo = ''; }, fixTab: function () { if (RT.indexOf(ST.tab) >= 0) ST.tab = 'list'; },
+    log: function (id) { quickLog(id); }, dispatch: function (id) { dispForm(id); }, open: function (id) { ST.dtab = 'fu'; detail(id); }, callBtns: callBtns, queue: function () { stats(); return queue(); }, ownsItem: ownsItem, stats: function () { return stats(); }, dealer: dealer,
+    render: render, dashCard: dashCard, reportLines: reportLines, dataChanged: function () {
     var ae = document.activeElement, inDlg = ae && ae.closest && ae.closest('#ddlg') && /INPUT|SELECT|TEXTAREA/.test(ae.tagName);
     DV = derive();
-    if (S.view === 'dealers') render();
-    if (dlg().open && ST.mode === 'detail' && !inDlg) detail(ST.id);
+    var inPg = ae && ae.closest && ae.closest('#v-dealers') && /INPUT|SELECT|TEXTAREA/.test(ae.tagName) && ST.page;
+    if ((S.view === 'dealers' || S.view === 'rdealers') && !inPg) render();
   } };
 })();

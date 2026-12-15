@@ -118,3 +118,45 @@ insert into storage.buckets (id, name, public) values ('attachments', 'attachmen
 -- ---------------------------------------------------------------
 alter table public.dealer_activity add column if not exists outcome   text not null default '';
 alter table public.dealer_activity add column if not exists next_step text not null default '';
+
+-- ---------------------------------------------------------------
+-- Version 5 additions: dealer sales (from the ERP sheet) and explicit dealer links (safe to run again)
+-- ---------------------------------------------------------------
+alter table public.visits add column if not exists dealer_id text not null default '';
+
+create table if not exists public.dealer_sales (       -- one row per ERP customer per period
+  id            text primary key,
+  period        text not null default '',
+  customer_code text not null default '',
+  customer_name text not null default '',
+  dealer_id     text not null default '',            -- '' = not linked to a dealer yet
+  ignored       integer not null default 0,          -- 1 = internal / not a dealer (e.g. samples account)
+  auto          integer not null default 0,          -- 1 = suggested by the importer, not yet confirmed
+  orders        integer not null default 0,
+  sales         numeric not null default 0,
+  profit        numeric not null default 0,
+  open_orders   numeric not null default 0,
+  created       bigint not null default 0
+);
+create index if not exists dealer_sales_period_idx on public.dealer_sales (period);
+alter table public.dealer_sales enable row level security;
+
+-- ---------------------------------------------------------------
+-- Version 6 additions: direct customers, monthly targets (safe to run again)
+-- ---------------------------------------------------------------
+alter table public.dealer_sales add column if not exists direct integer not null default 0;  -- 1 = direct customer (no dealer)
+
+create table if not exists public.targets (           -- monthly sales target per salesperson or dealer
+  id      text primary key,
+  scope   text not null default 'person',            -- 'person' or 'dealer'
+  name    text not null default '',
+  month   text not null default '',                  -- YYYY-MM
+  amount  numeric not null default 0,
+  created bigint not null default 0
+);
+alter table public.targets enable row level security;
+
+-- ---------------------------------------------------------------
+-- Version 7 additions: lead temperature on visits (safe to run again)
+-- ---------------------------------------------------------------
+alter table public.visits add column if not exists temp text not null default '';   -- Hot / Warm / Cold

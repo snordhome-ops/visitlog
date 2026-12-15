@@ -48,11 +48,14 @@
   <div>
     <div class="mobtop"><img src="/logo.png" alt="Nord Home"><span class="tbtns"><button id="themeCycle" aria-label="Change theme">Light</button><button id="logout2">Sign out</button></span></div>
     <main class="main">
+      <div class="subbar" id="subbar" hidden></div>
+      <section class="view" id="v-today" hidden></section>
       <section class="view" id="v-dashboard" hidden></section>
       <section class="view" id="v-report" hidden></section>
       <section class="view" id="v-visits" hidden></section>
       <section class="view" id="v-dealers" hidden></section>
       <section class="view" id="v-quotes" hidden></section>
+      <section class="view" id="v-rdealers" hidden></section>
     </main>
   </div>
   <nav class="mobnav" id="mobnav" aria-label="Main"></nav>
@@ -60,6 +63,7 @@
 
 <dialog id="vdlg" aria-labelledby="vdlgT"></dialog>
 <dialog id="ddlg" aria-label="Dealer"></dialog>
+<dialog id="adlg" aria-label="Add"></dialog>
 <dialog id="pdlg" aria-label="Receipt"></dialog>
 <div id="toast" class="toast" hidden role="status"></div>
 
@@ -69,6 +73,7 @@
 <script src="/app.js"></script>
 <script src="/pdfimport.js"></script>
 <script src="/dealers.js"></script>
+<script src="/today.js"></script>
 <script>if("serviceWorker"in navigator)addEventListener("load",function(){navigator.serviceWorker.register("/sw.js").catch(function(){})})</script>
 </body>
 </html>

@@ -5,7 +5,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var STATUSES = NHS.names;
   var ARCH = ['', 'Yes', 'No', 'Designer', 'Carpenter'];
-  var state = NH.state = { visits: [], quotes: [], stock: [], vlimit: 100, dealers: [], sales: [], salesOk: false, targets: [], targetsOk: false, activity: [], dispatches: [], catalog: [], dealersErr: false, loaded: false, view: 'dashboard', range: 30, period: 'day', date: today(), filter: { q: '', sp: '', status: '', month: '' }, editing: null, confirmDel: null };
+  var state = NH.state = { visits: [], quotes: [], stock: [], vlimit: 100, dealers: [], sales: [], salesOk: false, targets: [], targetsOk: false, activity: [], dispatches: [], catalog: [], dealersErr: false, loaded: false, view: 'today', range: 30, period: 'day', date: today(), filter: { q: '', sp: '', status: '', month: '', temp: '' }, editing: null, confirmDel: null };
 
   /* ---------- helpers ---------- */
   function pad(n) { return String(n).padStart(2, '0'); }
@@ -23,6 +23,7 @@
   function toast(m) { var t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { t.hidden = true; }, 2600); }
   function spKey(s) { var w = String(s || '').toLowerCase().replace(/[.,]/g, ' ').split(/\s+/).filter(function (x) { return x && !/^(mr|mrs|ms|miss|dr|sb|sir|sahib|engr|ar)$/.test(x); }); return w[0] || ''; }
   function spName(k) { return k ? k.charAt(0).toUpperCase() + k.slice(1) : 'Not noted'; }
+  function tempPill(t) { return t ? '<span class="pill t-' + esc(t) + '">' + (t === 'Hot' ? '🔥 ' : '') + esc(t) + '</span>' : ''; }
   function pill(s) { s = s || 'Visit only'; return '<span class="pill g-' + NHS.group(s) + '">' + esc(s) + '</span>'; }
   function statusOptions(val, all) {
     return (all ? '<option value="">' + all + '</option>' : '') + NHS.GROUPS.map(function (g) {
@@ -36,10 +37,21 @@
     report: '<path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 12h6M10 16h6"/>',
     visits: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c0-3.3 2.5-5.5 5.5-5.5s5.5 2.2 5.5 5.5M16 5.5a3 3 0 0 1 0 5.8M17.5 14.8c2 .6 3 2.3 3 5.2"/>',
     dealers: '<path d="M3 20V9l9-5 9 5v11M9 20v-6h6v6"/>',
-    quotes: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>'
+    quotes: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+    today: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>'
   };
   function icon(n) { return '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[n] + '</svg>'; }
-  var VIEWS = [['dashboard', 'Dashboard'], ['report', 'Daily report'], ['visits', 'Visits'], ['dealers', 'Dealers'], ['quotes', 'Quotations']];
+  var VIEWS = [['today', 'Today'], ['dealers', 'Dealers'], ['visits', 'Visits'], ['quotes', 'Quotations'], ['dashboard', 'Overview'], ['report', 'Daily report'], ['rdealers', 'Dealer reports']];
+  var SECTIONS = [
+    { id: 'today', label: 'Today', icon: 'today', views: ['today'] },
+    { id: 'dealers', label: 'Dealers', icon: 'dealers', views: ['dealers'] },
+    { id: 'leads', label: 'Leads & quotes', icon: 'visits', views: ['visits', 'quotes'] },
+    { id: 'reports', label: 'Reports', icon: 'dashboard', views: ['dashboard', 'report', 'rdealers'] }
+  ];
+  var lastSub = { leads: 'visits', reports: 'dashboard' };
+  function sectionOf(v) { return SECTIONS.filter(function (x) { return x.views.indexOf(v) >= 0; })[0] || SECTIONS[0]; }
+  var HASH_ALIAS = { leads: 'visits', reports: 'dashboard' };
   Object.assign(NH, { esc: esc, fmt: fmt, today: today, addDays: addDays, toast: toast, parse: parse, ymd: ymd, dShort: dShort, dDay: dDay, diffDays: diffDays, spKey: spKey });
   NH.canEdit = function () { return !SESS || SESS.role !== 'viewer'; };
 
@@ -102,7 +114,7 @@
   }
   function logout(expired) {
     saveSess(null); state.loaded = false; state.visits = []; state.quotes = [];
-    ['v-dashboard', 'v-report', 'v-visits'].forEach(function (id) { $(id).innerHTML = ''; });
+    ['v-today', 'v-dashboard', 'v-report', 'v-visits', 'v-dealers', 'v-rdealers'].forEach(function (id) { $(id).innerHTML = ''; });
     showLogin(expired === true ? 'Your session ended. Please sign in again.' : '', true);
   }
   $('lshow').onclick = function () { var p = $('lpass'), s = p.type === 'password'; p.type = s ? 'text' : 'password'; this.textContent = s ? 'Hide' : 'Show'; };
@@ -118,31 +130,65 @@
 
   /* ---------- shell + routing ---------- */
   function buildNav() {
-    var h = VIEWS.map(function (v) { return '<a href="#' + v[0] + '" data-v="' + v[0] + '">' + icon(v[0]) + '<span>' + v[1] + '</span></a>'; }).join('');
-    $('nav').innerHTML = h; $('mobnav').innerHTML = h;
+    var ed = NH.canEdit();
+    var link = function (x, short) { return '<a href="#' + (lastSub[x.id] || x.views[0]) + '" data-v="' + x.id + '">' + icon(x.icon) + '<span>' + (short && x.id === 'leads' ? 'Leads' : x.label) + '</span></a>'; };
+    $('nav').innerHTML = (ed ? '<button type="button" class="addbtn" data-add="menu">' + icon('plus') + '<span>Add</span></button>' : '') + SECTIONS.map(link).join('');
+    $('mobnav').innerHTML = link(SECTIONS[0], 1) + link(SECTIONS[1], 1) + (ed ? '<button type="button" class="fab" data-add="menu" aria-label="Add">' + icon('plus') + '</button>' : '<span></span>') + link(SECTIONS[2], 1) + link(SECTIONS[3], 1);
     $('whoEmail').textContent = SESS.email || 'Signed in';
     $('whoRole').textContent = SESS.role === 'viewer' ? 'View-only access' : 'Can add and edit';
   }
+  function subbar(v) {
+    var el = $('subbar'), sec = sectionOf(v), h = '', tab = NH.dealers && NH.dealers.tab ? NH.dealers.tab() : '';
+    var items = sec.id === 'leads' ? [['visits', '', 'Visits'], ['quotes', '', 'Quotations']]
+      : sec.id === 'reports' ? [['dashboard', '', 'Overview'], ['report', '', 'Daily report'], ['rdealers', 'dash', 'Dealers'], ['rdealers', 'activity', 'Follow-up activity'], ['rdealers', 'sales', 'ERP sales']] : null;
+    if (!items) { el.hidden = true; el.innerHTML = ''; return; }
+    h = '<div class="seg2" role="tablist">' + items.map(function (x) {
+      var on = x[0] === v && (!x[1] || x[1] === tab);
+      return '<button type="button" role="tab" class="' + (on ? 'on' : '') + '" data-sub="' + x[0] + '|' + x[1] + '">' + x[2] + '</button>';
+    }).join('') + '</div>';
+    if (sec.id === 'leads') {
+      var t = today(), open = state.visits.filter(function (x) { return NHS.needsAction(x.status) && x.date >= addDays(t, -60); }).length,
+        hot = state.visits.filter(function (x) { return x.temp === 'Hot' && !NHS.isSale(x.status) && x.status !== 'Lost / not interested'; }).length,
+        oq = state.quotes.filter(function (q) { return q.status === 'Open'; }), mo = t.slice(0, 7),
+        won = state.quotes.filter(function (q) { return q.status === 'Won' && String(q.date || '').slice(0, 7) === mo; });
+      h += '<div class="pipe"><span><b>' + open + '</b> to follow up</span><span class="sep">›</span><span><b>' + hot + '</b> hot</span><span class="sep">›</span><span><b>' + oq.length + '</b> quotes open</span><span class="sep">›</span><span><b>' + won.length + '</b> won this month</span></div>';
+    }
+    el.hidden = false; el.innerHTML = h;
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-sub]'); if (!b) return;
+    var p = b.getAttribute('data-sub').split('|');
+    if (p[1] && NH.dealers) NH.dealers.setTab(p[1]);
+    NH.go(p[0]);
+  });
   function route() {
     var v = (location.hash || '').replace('#', '');
-    if (!VIEWS.some(function (x) { return x[0] === v; })) v = 'dashboard';
+    v = HASH_ALIAS[v] || v;
+    if (!VIEWS.some(function (x) { return x[0] === v; })) v = 'today';
     state.view = v;
+    var sec = sectionOf(v); if (lastSub[sec.id]) lastSub[sec.id] = v;
+    if (v === 'rdealers' && NH.dealers) NH.dealers.setTab(NH.dealers.tab() === 'dash' || NH.dealers.tab() === 'activity' || NH.dealers.tab() === 'sales' ? NH.dealers.tab() : 'dash');
+    if (v === 'dealers' && NH.dealers) NH.dealers.fixTab();
+    buildNav();
     document.querySelectorAll('.view').forEach(function (s) { s.hidden = s.id !== 'v-' + v; });
-    document.querySelectorAll('[data-v]').forEach(function (a) { a.classList.toggle('on', a.getAttribute('data-v') === v); });
-    document.title = VIEWS.filter(function (x) { return x[0] === v; })[0][1] + ' · Nord Home';
+    document.querySelectorAll('[data-v]').forEach(function (a) { a.classList.toggle('on', a.getAttribute('data-v') === sec.id); });
+    document.title = sec.label + ' · Nord Home';
+    subbar(v);
     render();
     window.scrollTo(0, 0);
     if (v === 'quotes' && NH.quote) NH.quote.show();
   }
   window.addEventListener('hashchange', function () { if (SESS) route(); });
   NH.go = function (v) { if (location.hash === '#' + v) route(); else location.hash = '#' + v; };
+  NH.rerouteBar = function () { subbar(state.view); };
 
   function render() {
-    if (!state.loaded) { ['dashboard', 'report', 'visits', 'dealers'].forEach(function (v) { $('v-' + v).innerHTML = '<div class="empty">Loading…</div>'; }); return; }
-    if (state.view === 'dashboard') renderDashboard();
+    if (!state.loaded) { ['today', 'dashboard', 'report', 'visits', 'dealers', 'rdealers'].forEach(function (v) { $('v-' + v).innerHTML = '<div class="empty">Loading…</div>'; }); return; }
+    if (state.view === 'today') { if (NH.home) NH.home.render(); }
+    else if (state.view === 'dashboard') renderDashboard();
     else if (state.view === 'report') renderReport();
     else if (state.view === 'visits') renderVisits();
-    else if (state.view === 'dealers' && NH.dealers) NH.dealers.render();
+    else if ((state.view === 'dealers' || state.view === 'rdealers') && NH.dealers) NH.dealers.render();
   }
 
   function load() {
@@ -194,7 +240,7 @@
     var won = Q.filter(function (q) { return q.status === 'Won'; }).reduce(function (s, q) { return s + q.total; }, 0);
     var conv = V.length ? Math.round(sale / V.length * 100) : 0;
     function kpi(l, n, d, cls, title) { return '<div class="kpi ' + (cls || '') + '"><div class="l">' + l + '</div><div class="n" title="' + esc(title || '') + '">' + n + '</div><div class="d">' + (d || '') + '</div></div>'; }
-    var h = '<div class="ph"><div><h1>Dashboard</h1><p>Walk-in visits and quotations, ' + (state.range === 'all' ? 'all time' : 'last ' + state.range + ' days') + ' (' + dShort(a) + ' – ' + dShort(b) + ')</p></div><div class="acts"><div class="seg" role="group" aria-label="Period">' + [[7, '7 days'], [30, '30 days'], [90, '90 days'], ['all', 'All time']].map(function (p) { return '<button data-range="' + p[0] + '" class="' + (state.range === p[0] ? 'on' : '') + '">' + p[1] + '</button>'; }).join('') + '</div>' + (NH.canEdit() ? '<button class="btn primary" data-newvisit>+ New visit</button>' : '') + '</div></div>';
+    var h = '<div class="ph"><div><h1>Overview</h1><p>Walk-in visits and quotations, ' + (state.range === 'all' ? 'all time' : 'last ' + state.range + ' days') + ' (' + dShort(a) + ' – ' + dShort(b) + ')</p></div><div class="acts"><div class="seg" role="group" aria-label="Period">' + [[7, '7 days'], [30, '30 days'], [90, '90 days'], ['all', 'All time']].map(function (p) { return '<button data-range="' + p[0] + '" class="' + (state.range === p[0] ? 'on' : '') + '">' + p[1] + '</button>'; }).join('') + '</div>' + (NH.canEdit() ? '<button class="btn primary" data-newvisit>+ New visit</button>' : '') + '</div></div>';
     h += '<div class="kpis k6">' +
       kpi('Visits', V.length, delta(V.length, PV.length, lab)) +
       kpi('Sales from visits', sale, delta(sale, psale, lab)) +
@@ -208,6 +254,8 @@
       '<div class="card"><h2>Follow-ups waiting</h2>' + followList(V) + '</div></div>';
     h += '<div class="card" style="margin-bottom:14px"><h2>Sales team</h2>' + teamTable(V, Q) + '</div>';
     h += '<div class="grid g3"><div class="card"><h2>Top locations</h2>' + bars(count(V, function (v) { return v.location; }), 7) + '</div><div class="card"><h2>Where clients come from</h2>' + bars(count(V, function (v) { return v.reference; }), 7) + '</div><div class="card"><h2>Latest quotations</h2>' + recentQuotes() + '</div></div>';
+    var hot = V.filter(function (v) { return v.temp === 'Hot' && ['sale', 'closed'].indexOf(NHS.group(v.status)) < 0; }).sort(function (x, y) { return x.date < y.date ? 1 : -1; });
+    h += '<div class="grid g21"><div class="card"><h2>Hot leads still open <small>' + hot.length + '</small></h2>' + (hot.length ? '<ul class="fu">' + hot.slice(0, 6).map(function (v) { return '<li>' + tempPill('Hot') + '<div><b>' + esc(v.client) + '</b><div class="meta">' + dShort(v.date) + ' · ' + esc(v.status) + (v.salesperson ? ' · ' + esc(v.salesperson) : '') + '</div><div>' + esc(v.remarks || v.interest || '') + '</div></div></li>'; }).join('') + '</ul>' : '<div class="empty">No open hot leads in this period.</div>') + '</div><div class="card"><h2>Lead temperature</h2>' + bars(count(V, function (v) { return v.temp || 'Not set'; }), 4) + '</div></div>';
     if (NH.dealers) h += NH.dealers.dashCard();
     $('v-dashboard').innerHTML = h;
     drawCharts();
@@ -289,7 +337,7 @@
     L.push('');
     if (!list.length) L.push('No visits recorded.');
     list.forEach(function (v, i) {
-      var line = (i + 1) + '. ' + v.client + (v.location ? ' (' + v.location + ')' : '') + ' – ' + v.status + (v.salesperson ? ' – ' + v.salesperson : '') + (v.reference ? ' – ref: ' + v.reference : '');
+      var line = (i + 1) + '. ' + v.client + (v.location ? ' (' + v.location + ')' : '') + ' – ' + v.status + (v.temp ? ' [' + v.temp.toUpperCase() + ']' : '') + (v.salesperson ? ' – ' + v.salesperson : '') + (v.reference ? ' – ref: ' + v.reference : '');
       L.push(line); var d = [v.interest, v.remarks].filter(Boolean).join(' | '); if (d) L.push('   ' + d);
     });
     if (Q.length) { L.push('', '*Quotations*'); Q.forEach(function (q) { L.push('• #' + q.no + ' ' + (q.client || '-') + ' – PKR ' + fmt(q.total) + ' – ' + q.status + (q.sales ? ' (' + q.sales + ')' : '')); }); }
@@ -320,7 +368,7 @@
     o = o || {}; var ed = NH.canEdit();
     var h = '<div class="tw"><table><thead><tr>' + (o.dates ? '<th>Date</th>' : '<th class="r">#</th>') + '<th>Client</th><th>Location</th><th>Reference</th><th>Architect</th><th>Sales person</th><th>Status</th><th>Products / remarks</th>' + (o.actions ? '<th></th>' : '') + '</tr></thead><tbody>';
     list.forEach(function (v, i) {
-      h += '<tr>' + (o.dates ? '<td class="num" style="white-space:nowrap">' + esc(dDay(v.date)) + '</td>' : '<td class="r">' + (i + 1) + '</td>') + '<td><b>' + esc(v.client) + '</b>' + (v.phone ? '<div class="mono muted">' + esc(v.phone) + '</div>' : '') + '</td><td>' + esc(v.location) + '</td><td>' + esc(v.reference) + '</td><td>' + esc(v.architect) + dealerCell(v) + '</td><td>' + esc(v.salesperson) + '</td><td>' + pill(v.status) + '</td><td class="rem">' + (v.interest ? '<div class="mono">' + esc(v.interest) + '</div>' : '') + esc(v.remarks) + '</td>';
+      h += '<tr>' + (o.dates ? '<td class="num" style="white-space:nowrap">' + esc(dDay(v.date)) + '</td>' : '<td class="r">' + (i + 1) + '</td>') + '<td><b>' + esc(v.client) + '</b>' + (v.phone ? '<div class="mono muted">' + esc(v.phone) + '</div>' : '') + '</td><td>' + esc(v.location) + '</td><td>' + esc(v.reference) + '</td><td>' + esc(v.architect) + dealerCell(v) + '</td><td>' + esc(v.salesperson) + '</td><td>' + pill(v.status) + (v.temp ? '<div style="margin-top:4px">' + tempPill(v.temp) + '</div>' : '') + '</td><td class="rem">' + (v.interest ? '<div class="mono">' + esc(v.interest) + '</div>' : '') + esc(v.remarks) + '</td>';
       if (o.actions) h += '<td style="white-space:nowrap">' + (ed ? (state.confirmDel === v.id ? '<button class="btn sm danger" data-del="' + v.id + '">Delete?</button> <button class="btn sm" data-cancel-del>No</button>' : '<button class="btn sm" data-quote="' + v.id + '">Quote</button> <button class="btn sm" data-edit="' + v.id + '">Edit</button> <button class="btn sm danger" data-askdel="' + v.id + '" aria-label="Delete visit">✕</button>') : '') + '</td>';
       h += '</tr>';
     });
@@ -332,6 +380,7 @@
     var list = state.visits.filter(function (v) {
       if (f.sp && spKey(v.salesperson) !== f.sp) return false;
       if (f.status && v.status !== f.status) return false;
+      if (f.temp && (v.temp || 'none') !== f.temp) return false;
       if (f.month && v.date.slice(0, 7) !== f.month) return false;
       return !q || [v.client, v.phone, v.location, v.reference, v.remarks, v.interest, v.dealer].join(' ').toLowerCase().indexOf(q) >= 0;
     }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (b.created || 0) - (a.created || 0); });
@@ -341,7 +390,7 @@
     if (!state.visits.length) {
       return void ($('v-visits').innerHTML = h + '<div class="card empty"><b>No visits saved yet.</b><br>' + (NH.canEdit() ? 'Load the 176 visits from your Excel sheet, or add your first visit.<div class="row" style="justify-content:center;margin-top:14px"><button class="btn primary" data-seed>Load existing visits</button><button class="btn" data-newvisit>Add a visit</button></div>' : 'Ask an editor to add visits.') + '</div>');
     }
-    h += '<div class="row" style="margin-bottom:12px"><input class="inp" id="q" type="search" placeholder="Search name, phone, remarks…" value="' + esc(f.q) + '" style="min-width:220px;flex:1;max-width:320px"><select class="sel" id="fsp">' + o(sps, f.sp, 'All sales persons', spName) + '</select><select class="sel" id="fst">' + statusOptions(f.status, 'All statuses') + '</select><select class="sel" id="fmo">' + o(months, f.month, 'All months', function (m) { return parse(m + '-01').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }); }) + '</select><span class="note">' + list.length + ' of ' + state.visits.length + '</span></div>';
+    h += '<div class="row" style="margin-bottom:12px"><input class="inp" id="q" type="search" placeholder="Search name, phone, remarks…" value="' + esc(f.q) + '" style="min-width:220px;flex:1;max-width:320px"><select class="sel" id="fsp">' + o(sps, f.sp, 'All sales persons', spName) + '</select><select class="sel" id="fst">' + statusOptions(f.status, 'All statuses') + '</select><select class="sel" id="ftmp" aria-label="Lead temperature"><option value="">All temperatures</option>' + ['Hot', 'Warm', 'Cold', 'none'].map(function (x) { return '<option value="' + x + '"' + (f.temp === x ? ' selected' : '') + '>' + (x === 'none' ? 'Not set' : x) + '</option>'; }).join('') + '</select><select class="sel" id="fmo">' + o(months, f.month, 'All months', function (m) { return parse(m + '-01').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }); }) + '</select><span class="note">' + list.length + ' of ' + state.visits.length + '</span></div>';
     h += list.length ? visitTable(list.slice(0, state.vlimit), { dates: true, actions: true }) : '<div class="card empty">No visits match.</div>';
     if (list.length > state.vlimit) h += '<div class="row" style="margin-top:10px"><button class="btn" data-vmore>Show 100 more</button><span class="note">Showing ' + state.vlimit + ' of ' + list.length + '. Use the filters to narrow down.</span></div>';
     $('v-visits').innerHTML = h;
@@ -366,17 +415,21 @@
     function inp(id, label, val, extra) { return '<label class="field">' + label + '<input id="f-' + id + '" value="' + esc(val || '') + '" ' + (extra || '') + '></label>'; }
     var dl = function (id, k) { return '<datalist id="' + id + '">' + uniq(k).map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>'; };
     $('vdlg').innerHTML = '<div class="dh"><h2 id="vdlgT">' + (e ? 'Edit visit' : 'New visit') + '</h2><button type="button" data-closedlg aria-label="Close">×</button></div><div class="db"><form id="vform" autocomplete="off"><div class="form">' +
-      '<label class="field">Date<input type="date" id="f-date" required value="' + esc(f.date) + '"></label>' + inp('client', 'Client name *', f.client, 'required') + inp('phone', 'Mobile number', f.phone, 'inputmode="tel"') + inp('location', 'Location / area', f.location, 'list="dl-loc"') + inp('reference', 'Reference (who referred)', f.reference, 'list="dl-ref"') +
-      '<label class="field">Architect / designer<select id="f-architect">' + sel(ARCH, f.architect || '') + '</select></label>' + dealerSelect(f.dealer_id) + inp('dealer', 'Dealer / firm (text)', f.dealer) + inp('salesperson', 'Sales person', f.salesperson, 'list="dl-sp"') +
+      inp('client', 'Client name *', f.client, 'required') + inp('phone', 'Mobile number', f.phone, 'inputmode="tel"') +
       '<label class="field">Status<select id="f-status">' + statusOptions(f.status || 'Visit only') + '</select></label>' +
-      '<label class="field full">Products / sheets of interest<input id="f-interest" placeholder="e.g. NH-2112, NH-4601, Striped Cheva" value="' + esc(f.interest || '') + '"></label>' +
-      '<label class="field full">Remarks<textarea id="f-remarks" placeholder="Payment received, samples issued, call back date…">' + esc(f.remarks || '') + '</textarea></label></div>' +
+      '<div class="field"><span>How interested?</span><input type="hidden" id="f-temp" value="' + esc(f.temp || '') + '"><div class="chips tmpchips">' + [['Hot', '🔥 Hot'], ['Warm', 'Warm'], ['Cold', 'Cold']].map(function (x) { return '<button type="button" class="cp' + (f.temp === x[0] ? ' on' : '') + '" data-temp="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></div>' +
+      dealerSelect(f.dealer_id) + inp('salesperson', 'Sales person', f.salesperson, 'list="dl-sp"') +
+      '<label class="field full">Remarks<textarea id="f-remarks" placeholder="What was discussed, samples issued, call back date…">' + esc(f.remarks || '') + '</textarea></label></div>' +
+      '<details class="more"' + (e && (f.location || f.reference || f.architect || f.dealer || f.interest) ? ' open' : '') + '><summary>More details</summary><div class="form" style="margin-top:12px">' +
+      '<label class="field">Date<input type="date" id="f-date" required value="' + esc(f.date) + '"></label>' + inp('location', 'Location / area', f.location, 'list="dl-loc"') + inp('reference', 'Reference (who referred)', f.reference, 'list="dl-ref"') +
+      '<label class="field">Architect / designer<select id="f-architect">' + sel(ARCH, f.architect || '') + '</select></label>' + inp('dealer', 'Dealer / firm (text)', f.dealer) +
+      '<label class="field full">Products / sheets of interest<input id="f-interest" placeholder="e.g. NH-2112, NH-4601, Striped Cheva" value="' + esc(f.interest || '') + '"></label></div></details>' +
       dl('dl-loc', 'location') + dl('dl-ref', 'reference') + dl('dl-sp', 'salesperson') +
-      '<div class="row" style="margin-top:16px"><button class="btn primary" type="submit" id="vsave">' + (e ? 'Save changes' : 'Save visit') + '</button><button type="button" class="btn" data-closedlg>Cancel</button><span class="note">Sale = order booked or payment received · Follow-up = needs a call or return visit · Sample = samples issued or returned.</span></div></form></div>';
+      '<div class="row" style="margin-top:16px"><button class="btn primary" type="submit" id="vsave">' + (e ? 'Save changes' : 'Save visit') + '</button><button type="button" class="btn" data-closedlg>Cancel</button></div></form></div>';
     $('vdlg').showModal();
     $('f-client').focus();
   }
-  NH.openVisit = openVisit;
+  NH.openVisit = openVisit; NH.uniqPeople = function () { return uniq('salesperson'); };
 
   function seed() {
     toast('Loading existing visits…');
@@ -387,7 +440,7 @@
   }
   function csvCell(v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
   function exportCsv() {
-    var cols = ['date', 'client', 'phone', 'location', 'reference', 'architect', 'dealer', 'salesperson', 'status', 'interest', 'remarks'];
+    var cols = ['date', 'client', 'phone', 'location', 'reference', 'architect', 'dealer', 'salesperson', 'status', 'temp', 'interest', 'remarks'];
     var head = ['Date', 'Client Name', 'Mob Number', 'Location', 'Reference', 'Architect', 'Dealer', 'Sales Person', 'Status', 'Products', 'Remarks'];
     var rows = sorted(state.visits).map(function (v) { return cols.map(function (c) { return csvCell(v[c]); }).join(','); });
     var blob = new Blob(['﻿' + head.join(',') + '\n' + rows.join('\n')], { type: 'text/csv;charset=utf-8' });
@@ -401,6 +454,7 @@
   /* ---------- events ---------- */
   document.addEventListener('click', function (e) {
     var t = e.target.closest('button'); if (!t) return; var d = t.dataset;
+    if (d.temp !== undefined && t.classList.contains('cp')) { var ti = $('f-temp'); ti.value = ti.value === d.temp ? '' : d.temp; t.parentNode.querySelectorAll('.cp').forEach(function (b) { b.classList.toggle('on', b.dataset.temp === ti.value); }); return; }
     if (d.range) { state.range = d.range === 'all' ? 'all' : +d.range; renderDashboard(); return; }
     if (t.hasAttribute('data-newvisit')) { openVisit(null); return; }
     if (t.hasAttribute('data-closedlg')) { $('vdlg').close(); return; }
@@ -422,6 +476,7 @@
     if (t.id === 'repdate' && t.value) { state.date = t.value; renderReport(); }
     if (t.id === 'fsp') { state.filter.sp = t.value; renderVisits(); }
     if (t.id === 'fst') { state.filter.status = t.value; renderVisits(); }
+    if (t.id === 'ftmp') { state.filter.temp = t.value; renderVisits(); }
     if (t.id === 'fmo') { state.filter.month = t.value; renderVisits(); }
   });
   document.addEventListener('input', function (e) {
@@ -436,7 +491,7 @@
     if (e.target.id !== 'vform') return;
     e.preventDefault();
     function g(id) { return $('f-' + id).value.trim(); }
-    var rec = { date: g('date'), client: g('client'), phone: g('phone'), location: g('location'), reference: g('reference'), architect: g('architect'), dealer: g('dealer'), dealer_id: $('f-dealer_id') ? $('f-dealer_id').value : ((state.editing && (state.visits.filter(function (v) { return v.id === state.editing; })[0] || {}).dealer_id) || ''), salesperson: g('salesperson'), status: g('status'), interest: g('interest'), remarks: g('remarks') };
+    var rec = { date: g('date'), client: g('client'), phone: g('phone'), location: g('location'), reference: g('reference'), architect: g('architect'), temp: g('temp'), dealer: g('dealer'), dealer_id: $('f-dealer_id') ? $('f-dealer_id').value : ((state.editing && (state.visits.filter(function (v) { return v.id === state.editing; })[0] || {}).dealer_id) || ''), salesperson: g('salesperson'), status: g('status'), interest: g('interest'), remarks: g('remarks') };
     if (!rec.client || !rec.date) return;
     var btn = $('vsave'); btn.disabled = true;
     var p;

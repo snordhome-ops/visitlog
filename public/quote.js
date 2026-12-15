@@ -370,6 +370,7 @@ function buildXlsx(logoBytes){
     init: init,
     show: function () { perms(); products(); renderSheet(); if (tab === 'list') renderList(); },
     dataChanged: function () { if (S && document.activeElement !== $('f_dealer')) dealerOpts(); var c = $('qcount'); if (c) c.textContent = saved().length ? '(' + saved().length + ')' : ''; perms(); products(); if (tab === 'list' && NH.state.view === 'quotes') renderList(); },
+    create: function () { $('bNew').onclick(); NH.go('quotes'); },
     openNo: function (no) { var q = saved().filter(function (x) { return x.no === no; })[0]; if (!q) return; S = JSON.parse(JSON.stringify(q)); delete S.total; delete S.updated; NH.go('quotes'); fillForm(); renderItems(); refresh(); setTab('edit'); window.scrollTo(0, 0); },
     fromVisit: function (v) {
       S = newQuote(); S.vid = v.id || ''; S.dealer_id = v.dealer_id || ''; S.client = v.client || ''; S.contact = v.phone || ''; if (v.salesperson) S.sales = v.salesperson; if (v.interest) S.items[0].p = v.interest;

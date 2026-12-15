@@ -94,3 +94,16 @@ Quotations → **Import PDF**. Choose a Nord Home quotation PDF (made by this ap
 ## Version 6 (business rules)
 1. **Re-run `supabase.sql`** (adds `dealer_sales.direct` and the `targets` table) and redeploy. 11 of 12 routes used on Vercel Hobby.
 2. Read `PROJECT_GUIDE.md` → "Business rules" for stages, tiers, targets, quotation rules.
+
+## Version 7
+Re-run `supabase.sql` once more (adds `visits.temp`), then redeploy. New: lead temperature on visits, follow-up counts and last remarks on dealers, Dealers → Activity report with date filters.
+
+## v8 – simpler layout (no database changes)
+Four screens instead of five tabs: **Today**, **Dealers**, **Leads & quotes**, **Reports**, plus a gold **+ Add** button (new visit, log a follow-up, new quotation, send samples). On phones the same four screens sit in a bottom bar with a round + in the middle.
+- Today: what is due now, hot leads, quotes and samples. Pick a salesperson to see only their work.
+- Dealers: Dealers, To do (follow-ups), Samples, Catalog. A dealer now opens as a full page with a Back button.
+- Leads & quotes: Visits and Quotations side by side, with a one-line pipeline.
+- Reports: Overview, Daily report, Dealers, Follow-up activity, ERP sales.
+- Visit form: only the basics show first; tap "More details" for date, area, reference, architect and products. Lead temperature is one tap (Hot / Warm / Cold).
+- Dealer tiers are now called Key, Regular and Prospect.
+Just redeploy; no need to re-run the SQL if you ran v7's.
